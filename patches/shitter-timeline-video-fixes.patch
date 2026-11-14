@@ -1,0 +1,200 @@
+diff --git a/public/js/infiniteScroll.js b/public/js/infiniteScroll.js
+--- a/public/js/infiniteScroll.js
++++ b/public/js/infiniteScroll.js
+@@ -9,6 +9,15 @@ function getLoadMore(doc) {
+   return doc.querySelector(".show-more:not(.timeline-item)");
+ }
+ 
++function showNoMore(loadMore) {
++  loadMore.className = "timeline-footer";
++  loadMore.innerHTML = "";
++  const end = document.createElement("h2");
++  end.className = "timeline-end";
++  end.textContent = "No more items";
++  loadMore.appendChild(end);
++}
++
+ function getHrefs(selector) {
+   return new Set([...document.querySelectorAll(selector)].map(el => el.getAttribute("href")));
+ }
+@@ -183,10 +192,16 @@ document.addEventListener("DOMContentLoaded", function () {
+ 
+     fetch(url)
+       .then(r => {
++        if (r.status === 204) return null;
+         if (r.status > 299) throw new Error("error");
+         return r.text();
+       })
+       .then(responseText => {
++        if (responseText === null || responseText.trim() === "") {
++          showNoMore(loadMore);
++          loading = false;
++          return;
++        }
+         const doc = new DOMParser().parseFromString(responseText, "text/html");
+         loadMore.remove();
+ 
+@@ -214,9 +230,16 @@ document.addEventListener("DOMContentLoaded", function () {
+       })
+       .catch(err => {
+         console.warn("Something went wrong.", err);
+-        if (failed > 3) { loadMore.children[0].text = "Error"; return; }
+-        loading = false;
+-        handleScroll((failed || 0) + 1);
++        if (failed > 3) {
++          loadMore.children[0].text = "Error";
++          loading = false;
++          return;
++        }
++        const delay = Math.min(2000, 250 * ((failed || 0) + 1));
++        setTimeout(() => {
++          loading = false;
++          handleScroll((failed || 0) + 1);
++        }, delay);
+       });
+   }
+ 
+diff --git a/src/api.nim b/src/api.nim
+--- a/src/api.nim
++++ b/src/api.nim
+@@ -1,7 +1,7 @@
+ # SPDX-License-Identifier: AGPL-3.0-only
+ import asyncdispatch, httpclient, strutils, sequtils, sugar
+ import packedjson
+-import types, query, formatters, consts, apiutils, parser, utils
++import types, query, formatters, consts, apiutils, parser, utils, auth
+ import experimental/parser
+ 
+ # Helper to generate params object for GraphQL requests
+@@ -119,5 +119,7 @@ proc getGraphUserTweets*(id: string; kind: TimelineKind; after=""): Future[Profile] {.async.} =
+       of TimelineKind.articles: userArticlesUrl(id, cursor)
+     js = await fetch(url)
++  if not js.hasTimelineInstructions:
++    raise rateLimitError()
+   result = parseGraphTimeline(js, after)
+ 
+ proc getGraphCommunity*(id: string): Future[Community] {.async.} =
+diff --git a/src/parser.nim b/src/parser.nim
+--- a/src/parser.nim
++++ b/src/parser.nim
+@@ -875,14 +875,23 @@ proc extractTweetsFromEntry*(e: JsonNode): seq[Tweet] =
+   for tweet in extractTweetsFromModuleItems(e{"content", "items"}):
+     result.add tweet
+ 
++proc getTimelineInstructions(js: JsonNode): JsonNode =
++  select(
++    js{"data", "list", "timeline_response", "timeline", "instructions"},
++    select(
++      js{"data", "user", "result", "timeline", "timeline", "instructions"},
++      js{"data", "user_result", "result", "timeline_response", "timeline", "instructions"}
++    )
++  )
++
++proc hasTimelineInstructions*(js: JsonNode): bool =
++  let instructions = getTimelineInstructions(js)
++  instructions.notNull and instructions.len > 0
++
+ proc parseGraphTimeline*(js: JsonNode; after=""): Profile =
+   result = Profile(tweets: Timeline(beginning: after.len == 0))
+ 
+-  let instructions = ? select(
+-    js{"data", "list", "timeline_response", "timeline", "instructions"},
+-    js{"data", "user", "result", "timeline", "timeline", "instructions"},
+-    js{"data", "user_result", "result", "timeline_response", "timeline", "instructions"}
+-  )
++  let instructions = ? getTimelineInstructions(js)
+   if instructions.len == 0:
+     return
+ 
+diff --git a/src/routes/timeline.nim b/src/routes/timeline.nim
+--- a/src/routes/timeline.nim
++++ b/src/routes/timeline.nim
+@@ -207,6 +207,6 @@ proc createTimelineRouter*(cfg: Config) =
+         else:
+           var profile = await fetchProfile(after, query, skipRail=true)
+-          if profile.tweets.content.len == 0: resp Http404
++          if profile.tweets.content.len == 0: resp Http204
+           profile.tweets.beginning = true
+           resp $renderTimelineTweets(profile.tweets, prefs, getPath())
+ 
+diff --git a/src/views/general.nim b/src/views/general.nim
+--- a/src/views/general.nim
++++ b/src/views/general.nim
+@@ -74,11 +74,12 @@ proc renderHead*(prefs: Prefs; cfg: Config; req: Request; titleText=""; desc="";
+       link(rel="alternate", type="application/json+oembed", href=oembed, title=oembedTitle)
+ 
+-    if prefs.hlsPlayback:
+-      script(src="/js/hls.min.js", `defer`="")
+-      script(src="/js/hlsPlayback.js?v=1", `defer`="")
++    if prefs.mp4Playback or prefs.hlsPlayback:
++      if prefs.hlsPlayback:
++        script(src="/js/hls.min.js", `defer`="")
++      script(src="/js/hlsPlayback.js?v=2", `defer`="")
+ 
+     if prefs.infiniteScroll:
+-      script(src="/js/infiniteScroll.js", `defer`="")
++      script(src="/js/infiniteScroll.js?v=2", `defer`="")
+ 
+     title:
+       if titleText.len > 0:
+diff --git a/src/views/tweet.nim b/src/views/tweet.nim
+--- a/src/views/tweet.nim
++++ b/src/views/tweet.nim
+@@ -120,11 +120,12 @@ proc renderVideoAttachment(videoData: Video; prefs: Prefs; path=""; bigThumb=false): VNode =
+-      case playbackType
+-      of mp4:
+-        video(poster=thumb, controls="", muted=prefs.muteVideos, preload=prefs.videoPreload):
+-          source(src=source, `type`="video/mp4")
+-      of m3u8, vmap:
+-        video(poster=thumb, data-url=source, data-autoload="false", muted=prefs.muteVideos)
++      let isHls = playbackType in {m3u8, vmap}
++      if isHls or prefs.disableVideoPreload:
++        video(poster=thumb, data-url=source, data-autoload="false",
++              data-type=(if isHls: "hls" else: "mp4"), muted=prefs.muteVideos)
+         verbatim "<div class=\"video-overlay\" onclick=\"playVideo(this)\">"
+         tdiv(class="overlay-circle"): span(class="overlay-triangle")
+         if videoData.durationMs > 0:
+           tdiv(class="overlay-duration"): text getDuration(videoData)
+         verbatim "</div>"
++      else:
++        video(poster=thumb, controls="", muted=prefs.muteVideos, preload=prefs.videoPreload):
++          source(src=source, `type`="video/mp4")
+diff --git a/public/js/hlsPlayback.js b/public/js/hlsPlayback.js
+--- a/public/js/hlsPlayback.js
++++ b/public/js/hlsPlayback.js
+@@ -4,10 +4,24 @@ function playMedia(overlay, tagName) {
+     const media = overlay.parentElement.querySelector(tagName);
+     const url = media.getAttribute("data-url");
+     const startTime = parseFloat(media.getAttribute("data-start") || "0");
++    const isHls = media.getAttribute("data-type") === "hls" ||
++                  /\.(m3u8|vmap)(\?|$)/.test(url);
+     media.setAttribute("controls", "");
+     overlay.style.display = "none";
+ 
+-    if (Hls.isSupported()) {
++    const start = function () {
++        if (startTime > 0) media.currentTime = startTime;
++        media.play();
++    };
++
++    if (!isHls) {
++        media.addEventListener('loadedmetadata', start, {once: true});
++        media.src = url;
++        media.load();
++        return;
++    }
++
++    if (typeof Hls !== "undefined" && Hls.isSupported()) {
+         var hls = new Hls({autoStartLoad: false});
+         hls.loadSource(url);
+         hls.attachMedia(media);
+@@ -18,7 +32,4 @@ function playMedia(overlay, tagName) {
+         });
+     } else if (media.canPlayType('application/vnd.apple.mpegurl')) {
+         media.src = url;
+-        media.addEventListener('canplay', function() {
+-            if (startTime > 0) media.currentTime = startTime;
+-            media.play();
+-        });
++        media.addEventListener('canplay', start, {once: true});
+     }
