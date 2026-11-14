@@ -1,0 +1,97 @@
+diff --git a/nitter.example.conf b/nitter.example.conf
+--- a/nitter.example.conf
++++ b/nitter.example.conf
+@@ -10,6 +10,7 @@ staticDir = "./public"
+ [Cache]
+ listMinutes = 240            # how long to cache list info (not the tweets, so keep it high)
+ rssMinutes = 10              # how long to cache rss queries
++userTweetsMinutes = 5        # how long to cache user timeline pages
+ redisHost = "localhost"      # Change to "nitter-redis" if using docker-compose
+ redisPort = 6379
+ redisPassword = ""
+diff --git a/src/config.nim b/src/config.nim
+--- a/src/config.nim
++++ b/src/config.nim
+@@ -23,6 +23,7 @@ proc getConfig*(path: string): (Config, parseCfg.Config) =
+     # Cache
+     listCacheTime: cfg.get("Cache", "listMinutes", 120),
+     rssCacheTime: cfg.get("Cache", "rssMinutes", 10),
++    userTweetsCacheTime: cfg.get("Cache", "userTweetsMinutes", 5),
+ 
+     redisHost: cfg.get("Cache", "redisHost", "localhost"),
+     redisPort: cfg.get("Cache", "redisPort", 6379),
+diff --git a/src/types.nim b/src/types.nim
+--- a/src/types.nim
++++ b/src/types.nim
+@@ -450,5 +450,6 @@ type
+     rssCacheTime*: int
+     listCacheTime*: int
++    userTweetsCacheTime*: int
+ 
+     redisHost*: string
+     redisPort*: int
+diff --git a/src/redis_cache.nim b/src/redis_cache.nim
+--- a/src/redis_cache.nim
++++ b/src/redis_cache.nim
+@@ -8,9 +8,11 @@ const
+   redisNil = "\0\0"
+   baseCacheTime = 60 * 60
++  emptyUserTweetsCacheTime = 5
+ 
+ var
+   pool: RedisPool
+   rssCacheTime: int
+   listCacheTime*: int
++  userTweetsCacheTime: int
+ 
+ template dawait(future) =
+@@ -28,5 +30,6 @@ proc setCacheTimes*(cfg: Config) =
+   rssCacheTime = cfg.rssCacheTime * 60
+   listCacheTime = cfg.listCacheTime * 60
++  userTweetsCacheTime = cfg.userTweetsCacheTime * 60
+ 
+ proc migrate*(key, match: string) {.async.} =
+   pool.withAcquire(r):
+@@ -207,6 +210,24 @@ proc getCachedPhotoRail*(id: string): Future[PhotoRail] {.async.} =
+     result = await getPhotoRail(id)
+     await cache(result, id)
+ 
++proc userTweetsKey(userId: string; kind: TimelineKind; cursor: string): string =
++  "ut:" & userId & ":" & $ord(kind) & ":" & $hash(cursor)
++
++proc getCachedUserTweets*(userId: string; kind: TimelineKind;
++                          cursor=""): Future[Profile] {.async.} =
++  if userId.len == 0:
++    return
++  let key = userTweetsKey(userId, kind, cursor)
++  let data = await get(key)
++  if data != redisNil:
++    data.deserialize(Profile)
++    return
++
++  result = await getGraphUserTweets(userId, kind, cursor)
++  let empty = result.tweets.content.len == 0 and result.tweets.bottom.len == 0
++  let ttl = if empty: emptyUserTweetsCacheTime else: userTweetsCacheTime
++  await setEx(key, ttl, compress(toFlatty(result)))
++
+ proc cache*(data: Community) {.async.} =
+   if data.id.len == 0: return
+   await setEx("cm:" & data.id, listCacheTime, compress(toFlatty(data)))
+diff --git a/src/routes/timeline.nim b/src/routes/timeline.nim
+--- a/src/routes/timeline.nim
++++ b/src/routes/timeline.nim
+@@ -72,10 +72,10 @@ proc fetchProfile*(after: string; query: Query; skipRail=false): Future[Profile] {.async.} =
+ 
+   result =
+     case query.kind
+-    of posts: await getGraphUserTweets(userId, TimelineKind.tweets, after)
+-    of replies: await getGraphUserTweets(userId, TimelineKind.replies, after)
+-    of media: await getGraphUserTweets(userId, TimelineKind.media, after)
+-    of QueryKind.articles: await getGraphUserTweets(userId, TimelineKind.articles, after)
++    of posts: await getCachedUserTweets(userId, TimelineKind.tweets, after)
++    of replies: await getCachedUserTweets(userId, TimelineKind.replies, after)
++    of media: await getCachedUserTweets(userId, TimelineKind.media, after)
++    of QueryKind.articles: await getCachedUserTweets(userId, TimelineKind.articles, after)
+     else: Profile(tweets: await getGraphTweetSearch(query, after))
+ 
+   result.user = await user
