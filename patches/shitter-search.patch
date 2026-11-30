@@ -1,0 +1,200 @@
+diff --git a/src/query.nim b/src/query.nim
+index ecb428d..93598ee 100644
+--- a/src/query.nim
++++ b/src/query.nim
+@@ -36,6 +36,11 @@ proc initQuery*(pms: Table[string, string]; name=""): Query =
+   if name.len > 0:
+     result.fromUser = name.split(",")
+ 
++proc hasSearchInput*(query: Query): bool =
++  query.text.len > 0 or query.filters.len > 0 or query.excludes.len > 0 or
++    query.includes.len > 0 or query.since.len > 0 or query.until.len > 0 or
++    query.minLikes.len > 0
++
+ proc getMediaQuery*(name: string): Query =
+   Query(
+     kind: QueryKind.media,
+diff --git a/src/redis_cache.nim b/src/redis_cache.nim
+index 09d1dc6..076e2b2 100644
+--- a/src/redis_cache.nim
++++ b/src/redis_cache.nim
+@@ -2,11 +2,12 @@
+ import asyncdispatch, times, strformat, strutils, tables, hashes
+ import redis, redpool, flatty, supersnappy
+ 
+-import types, api
++import types, api, query
+ 
+ const
+   redisNil = "\0\0"
+   baseCacheTime = 60 * 60
++  searchPageCacheTime = 45
+ 
+ var
+   pool: RedisPool
+@@ -219,6 +220,22 @@ proc getCachedPhotoRail*(id: string): Future[PhotoRail] {.async.} =
+     result = await getPhotoRail(id)
+     await cache(result, id)
+ 
++proc getCachedTweetSearch*(query: Query; after=""): Future[Timeline] {.async.} =
++  let
++    key = "sp:" & $hash(genQueryParam(query) & "|" & $query.kind & "|" & after)
++    data = await get(key)
++  if data != redisNil:
++    try:
++      result = fromFlatty(uncompress(data), Timeline)
++      result.query = query
++      return
++    except:
++      echo "Decompression failed(Timeline): '$#'" % [data]
++
++  result = await getGraphTweetSearch(query, after)
++  if result.content.len > 0:
++    await setEx(key, searchPageCacheTime, compress(toFlatty(result)))
++
+ proc cache*(data: Community) {.async.} =
+   if data.id.len == 0: return
+   await setEx("cm:" & data.id, listCacheTime, compress(toFlatty(data)))
+diff --git a/src/routes/rss.nim b/src/routes/rss.nim
+index 9f2ccc3..115f609 100644
+--- a/src/routes/rss.nim
++++ b/src/routes/rss.nim
+@@ -27,7 +27,7 @@ proc timelineRss*(req: Request; cfg: Config; query: Query; prefs: Prefs): Future
+   else:
+     var q = query
+     q.fromUser = names
+-    profile.tweets = await getGraphTweetSearch(q, after)
++    profile.tweets = await getCachedTweetSearch(q, after)
+     # this is kinda dumb
+     profile.user = User(
+       username: name,
+@@ -79,7 +79,7 @@ proc createRssRouter*(cfg: Config) =
+       if rss.cursor.len > 0:
+         respRss(rss, "Search")
+ 
+-      let tweets = await getGraphTweetSearch(query, cursor)
++      let tweets = await getCachedTweetSearch(query, cursor)
+       rss.cursor = tweets.bottom
+       rss.feed = renderSearchRss(tweets.content, query.text, genQueryUrl(query), cfg, prefs)
+ 
+diff --git a/src/routes/search.nim b/src/routes/search.nim
+index a9c8ce5..ed712de 100644
+--- a/src/routes/search.nim
++++ b/src/routes/search.nim
+@@ -4,7 +4,7 @@ import strutils, uri
+ import jester
+ 
+ import router_utils
+-import ".."/[query, types, api, formatters]
++import ".."/[query, types, api, formatters, redis_cache]
+ import ../views/[general, search, feature]
+ 
+ include "../views/opensearch.nimf"
+@@ -52,7 +52,7 @@ proc createSearchRouter*(cfg: Config) =
+         resp renderMain(renderUserSearch(users, prefs), request, cfg, prefs, title)
+       of tweets, top, QueryKind.media:
+         let
+-          tweets = await getGraphTweetSearch(query, getCursor())
++          tweets = await getCachedTweetSearch(query, getCursor())
+           rss = if cfg.enableRSSSearch: "/search/rss?" & genQueryUrl(query) else: ""
+         resp renderMain(renderTweetSearch(tweets, prefs, getPath()),
+                         request, cfg, prefs, title, rss=rss)
+diff --git a/src/routes/timeline.nim b/src/routes/timeline.nim
+index 2c0d75a..f0af0db 100644
+--- a/src/routes/timeline.nim
++++ b/src/routes/timeline.nim
+@@ -46,7 +46,8 @@ template skipIf[T](cond: bool; default; body: Future[T]): Future[T] =
+   else:
+     body
+ 
+-proc fetchProfile*(after: string; query: Query; skipRail=false): Future[Profile] {.async.} =
++proc fetchProfile*(after: string; query: Query; skipRail=false;
++                   emptyTweets=false): Future[Profile] {.async.} =
+   let
+     name = query.fromUser[0]
+     userId = await getUserId(name)
+@@ -76,7 +77,11 @@ proc fetchProfile*(after: string; query: Query; skipRail=false): Future[Profile]
+     of replies: await getGraphUserTweets(userId, TimelineKind.replies, after)
+     of media: await getGraphUserTweets(userId, TimelineKind.media, after)
+     of QueryKind.articles: await getGraphUserTweets(userId, TimelineKind.articles, after)
+-    else: Profile(tweets: await getGraphTweetSearch(query, after))
++    else:
++      if emptyTweets:
++        Profile(tweets: Timeline(beginning: after.len == 0, query: query))
++      else:
++        Profile(tweets: await getCachedTweetSearch(query, after))
+ 
+   result.user = await user
+   result.photoRail = await rail
+@@ -85,14 +90,16 @@ proc fetchProfile*(after: string; query: Query; skipRail=false): Future[Profile]
+   result.tweets.query = query
+ 
+ proc showTimeline*(request: Request; query: Query; cfg: Config; prefs: Prefs;
+-                   rss, after: string): Future[string] {.async.} =
++                   rss, after: string; emptyTweets=false): Future[string] {.async.} =
+   if query.fromUser.len != 1:
+     let
+-      timeline = await getGraphTweetSearch(query, after)
++      timeline =
++        if emptyTweets: Timeline(beginning: after.len == 0, query: query)
++        else: await getCachedTweetSearch(query, after)
+       html = renderTweetSearch(timeline, prefs, getPath())
+     return renderMain(html, request, cfg, prefs, "Multi", rss=rss)
+ 
+-  var profile = await fetchProfile(after, query)
++  var profile = await fetchProfile(after, query, emptyTweets=emptyTweets)
+   template u: untyped = profile.user
+ 
+   if u.suspended:
+@@ -216,7 +223,7 @@ proc createTimelineRouter*(cfg: Config) =
+       # used for the infinite scroll feature
+       if @"scroll".len > 0:
+         if query.fromUser.len != 1:
+-          var timeline = await getGraphTweetSearch(query, after)
++          var timeline = await getCachedTweetSearch(query, after)
+           if timeline.content.len == 0: 
+             resp Http204
+           timeline.beginning = true
+@@ -237,4 +244,7 @@ proc createTimelineRouter*(cfg: Config) =
+         else:
+           "/$1/$2/rss" % [@"name", @"tab"]
+ 
+-      respTimeline(await showTimeline(request, query, cfg, prefs, rss, after))
++      let emptyTweets = @"tab" == "search" and after.len == 0 and
++                        not query.hasSearchInput
++      respTimeline(await showTimeline(request, query, cfg, prefs, rss, after,
++                                       emptyTweets=emptyTweets))
+diff --git a/src/views/search.nim b/src/views/search.nim
+index 4d4ed5e..c877934 100644
+--- a/src/views/search.nim
++++ b/src/views/search.nim
+@@ -146,7 +146,11 @@ proc renderTweetSearch*(results: Timeline; prefs: Prefs; path: string;
+       if query.kind == QueryKind.media:
+         renderMediaViewTabs(query)
+ 
+-    renderTimelineTweets(results, prefs, path, pinned)
++    let blankSearch = not query.hasSearchInput and results.content.len == 0 and
++      (query.kind in {tweets, top, users, lists} or
++       (query.kind == QueryKind.media and query.fromUser.len == 0))
++    if not blankSearch:
++      renderTimelineTweets(results, prefs, path, pinned)
+ 
+ proc renderSearchForm(kind, placeholder, value: string): VNode =
+   buildHtml(form(`method`="get", action="/search",
+@@ -161,7 +165,8 @@ proc renderUserSearch*(results: Result[User]; prefs: Prefs): VNode =
+       renderSearchForm("users", "Enter username...", results.query.text)
+ 
+     renderSearchTabs(results.query)
+-    renderTimelineUsers(results, prefs)
++    if results.query.hasSearchInput or results.content.len > 0:
++      renderTimelineUsers(results, prefs)
+ 
+ proc renderListSearch*(results: Result[ListSearchResult]; prefs: Prefs;
+                        path: string): VNode =
+@@ -170,4 +175,5 @@ proc renderListSearch*(results: Result[ListSearchResult]; prefs: Prefs;
+       renderSearchForm("lists", "Enter search...", results.query.text)
+ 
+     renderSearchTabs(results.query)
+-    renderTimelineLists(results, prefs, path)
++    if results.query.hasSearchInput or results.content.len > 0:
++      renderTimelineLists(results, prefs, path)

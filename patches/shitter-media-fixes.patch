@@ -1,0 +1,350 @@
+diff --git a/public/js/hlsPlayback.js b/public/js/hlsPlayback.js
+index 5970011..2afd8af 100644
+--- a/public/js/hlsPlayback.js
++++ b/public/js/hlsPlayback.js
+@@ -4,10 +4,24 @@ function playMedia(overlay, tagName) {
+     const media = overlay.parentElement.querySelector(tagName);
+     const url = media.getAttribute("data-url");
+     const startTime = parseFloat(media.getAttribute("data-start") || "0");
++    const isHls = media.getAttribute("data-type") === "hls" ||
++                  /\.(m3u8|vmap)(\?|$)/.test(url);
+     media.setAttribute("controls", "");
+     overlay.style.display = "none";
+ 
+-    if (Hls.isSupported()) {
++    const start = function () {
++        if (startTime > 0) media.currentTime = startTime;
++        media.play();
++    };
++
++    if (!isHls) {
++        media.addEventListener('loadedmetadata', start, {once: true});
++        media.src = url;
++        media.load();
++        return;
++    }
++
++    if (typeof Hls !== "undefined" && Hls.isSupported()) {
+         var hls = new Hls({autoStartLoad: false});
+         hls.loadSource(url);
+         hls.attachMedia(media);
+@@ -18,10 +32,7 @@ function playMedia(overlay, tagName) {
+         });
+     } else if (media.canPlayType('application/vnd.apple.mpegurl')) {
+         media.src = url;
+-        media.addEventListener('canplay', function() {
+-            if (startTime > 0) media.currentTime = startTime;
+-            media.play();
+-        });
++        media.addEventListener('canplay', start, {once: true});
+     }
+ }
+ 
+diff --git a/src/api.nim b/src/api.nim
+index 555a699..a509bae 100644
+--- a/src/api.nim
++++ b/src/api.nim
+@@ -89,13 +89,42 @@ proc getBroadcastInfo*(id: string): Future[Broadcast] {.async.} =
+     js = await fetch(req)
+   result = parseBroadcastInfo(js)
+ 
++proc fetchBroadcastPlaylist*(mediaKey: string): Future[string] {.async.} =
++  if mediaKey.len == 0: return
++  let apiUrl = ApiUrl(endpoint: restBroadcastsShow,
++                      params: @[("ids", mediaKey)])
++  try:
++    let js = await fetch(ApiReq(cookie: apiUrl, oauth: apiUrl))
++    let bc = js{"broadcasts", mediaKey}
++    result = bc{"playlist_url"}.getStr
++    if result.len == 0:
++      result = bc{"hls_url"}.getStr
++  except CatchableError:
++    discard
++
+ proc fetchBroadcastStream*(mediaKey: string): Future[string] {.async.} =
+   if mediaKey.len == 0: return
+-  let
+-    streamReq = restReq(restLiveStream & mediaKey)
+-    streamJs = await fetch(streamReq)
+-  result = streamJs{"source", "noRedirectPlaybackUrl"}.getStr(
+-    streamJs{"source", "location"}.getStr)
++
++  let apiUrl = ApiUrl(endpoint: restLiveStream & mediaKey,
++                      params: @[("client", "web")])
++  try:
++    let js = await fetch(ApiReq(cookie: apiUrl, oauth: apiUrl))
++    result = js{"source", "noRedirectPlaybackUrl"}.getStr
++    if result.len == 0:
++      result = js{"source", "location"}.getStr
++    if result.len > 0:
++      return
++
++    result = js{"source", "hls_url"}.getStr
++    if result.len == 0:
++      result = js{"source", "hlsUrl"}.getStr
++    if result.len == 0:
++      result = js{"source", "playbackUrl"}.getStr
++  except CatchableError:
++    discard
++
++  if result.len == 0:
++    result = await fetchBroadcastPlaylist(mediaKey)
+ 
+ proc getAudioSpace*(id: string): Future[AudioSpace] {.async.} =
+   if id.len == 0: return
+@@ -345,6 +374,16 @@ proc getPhotoRail*(id: string): Future[PhotoRail] {.async.} =
+   if id.len == 0: return
+   let js = await fetch(mediaUrl(id, ""))
+   result = parseGraphPhotoRail(js)
++  if result.len < 16:
++    try:
++      let profile = await getGraphUserTweets(id, TimelineKind.tweets)
++      for photo in parseGraphPhotoRailFromTweets(profile.tweets.content):
++        if result.len >= 16:
++          break
++        if not result.anyIt(it.tweetId == photo.tweetId):
++          result.add photo
++    except CatchableError:
++      discard
+ 
+ proc getGraphArticle*(id: string): Future[Article] {.async.} =
+   if id.len == 0: return
+diff --git a/src/consts.nim b/src/consts.nim
+index c88ae68..7f3198a 100644
+--- a/src/consts.nim
++++ b/src/consts.nim
+@@ -43,6 +43,7 @@ const
+   graphBroadcast* = "RG6wSogandh6WPIzxW9aag/BroadcastQuery"
+   graphAudioSpace* = "Bh0L6azTQoMs9rJKeCF4wQ/AudioSpaceById"
+   restLiveStream* = "1.1/live_video_stream/status/"
++  restBroadcastsShow* = "1.1/broadcasts/show.json"
+ 
+   graphFollowers* = "JNyQdTISpzCkj_1fqxDvFg/Followers"
+   graphFollowing* = "qGZZDF3mp91q7X22s3HxpA/Following"
+diff --git a/src/formatters.nim b/src/formatters.nim
+index d1a5afc..3cd33d6 100644
+--- a/src/formatters.nim
++++ b/src/formatters.nim
+@@ -14,7 +14,8 @@ let
+   xRegex = re"(?<=(?<!\S)https:\/\/|(?<=\s))(www\.|mobile\.)?x\.com"
+   xLinkRegex = re"""<a href="https:\/\/x.com([^"]+)">x\.com(\S+)</a>"""
+ 
+-  ytRegex = re(r"([A-z.]+\.)?youtu(be\.com|\.be)", {reStudy, reIgnoreCase})
++  ytRegex = re(r"([A-z.]+\.)?youtube\.com", {reStudy, reIgnoreCase})
++  ytShortRegex = re(r"""(?<![A-z0-9.-])((www|m)\.)?youtu\.be/([\w-]+)(\?[^\s"'<>]*)?""", {reStudy, reIgnoreCase})
+ 
+   rdRegex = re"(?<![.b])((www|np|new|amp|old)\.)?reddit.com"
+   rdShortRegex = re"(?<![.b])redd\.it\/"
+@@ -60,6 +61,7 @@ proc replaceUrls*(body: string; prefs: Prefs; absolute=""): string =
+ 
+   if prefs.replaceYouTube.len > 0 and "youtu" in result:
+     let youtubeHost = strip(prefs.replaceYouTube, chars={'/'})
++    result = result.replacef(ytShortRegex, youtubeHost & "/watch?v=$3")
+     result = result.replace(ytRegex, youtubeHost)
+ 
+   if prefs.replaceTwitter.len > 0:
+diff --git a/src/parser.nim b/src/parser.nim
+index eebca2d..239e484 100644
+--- a/src/parser.nim
++++ b/src/parser.nim
+@@ -115,6 +115,23 @@ proc parseAboutAccount*(js: JsonNode): AccountInfo =
+       with since, reason{"verified_since_msec"}:
+         result.verifiedSince = since.getTimeFromMsStr
+ 
++proc parseBroadcastUser(bc: JsonNode): User =
++  let user = bc{"user_results", "result"}
++  if user.kind != JObject or user{"__typename"}.getStr == "UserUnavailable":
++    return
++  result = parseGraphUser(user)
++
++proc parsePeriscopeUser(bc: JsonNode): User =
++  let pu = bc{"periscope_user"}
++  if pu.kind != JObject:
++    return
++  result = User(
++    id: pu{"rest_id"}.getStr,
++    username: pu{"username"}.getStr,
++    fullname: pu{"display_name"}.getStr,
++    userPic: pu{"profile_image_url"}.getStr
++  )
++
+ proc parseBroadcastInfo*(js: JsonNode): Broadcast =
+   let bc = ? js{"data", "broadcast"}
+   result = Broadcast(
+@@ -127,9 +144,11 @@ proc parseBroadcastInfo*(js: JsonNode): Broadcast =
+     startTime: bc{"start_time"}.getTimeFromMs,
+     endTime: bc{"end_time"}.getTimeFromMs,
+     replayStart: bc{"edited_replay", "start_time"}.getInt,
+-    availableForReplay: bc{"available_for_replay"}.getBool,
+-    user: parseGraphUser(bc)
++    availableForReplay: bc{"available_for_replay"}.getBool
+   )
++  result.user = bc.parseBroadcastUser
++  if result.user.username.len == 0:
++    result.user = bc.parsePeriscopeUser
+ 
+ proc parseSpaceParticipant(js: JsonNode): SpaceParticipant =
+   result = SpaceParticipant(
+@@ -517,21 +536,41 @@ proc parseTweet(js: JsonNode; jsCard: JsonNode = newJNull();
+ 
+   # legacy
+   with rt, js{"retweeted_status_id_str"}:
+-    result.retweet = some Tweet(id: rt.getId)
++    var retweet = Tweet(id: rt.getId)
++    parseLegacyMediaEntities(js, retweet)
++    result.retweet = some retweet
+     return
+ 
+   # graphql
+   with rt, js{"retweeted_status_result", "result"}:
+     # needed due to weird edgecase where the actual tweet data isn't included
+     if "legacy" in rt or "rest_id" in rt:
+-      result.retweet = some parseGraphTweet(rt)
+-      return
++      var retweet = parseGraphTweet(rt)
++      if retweet.id == 0 and retweet.text.len == 0 and retweet.user.id.len == 0:
++        discard
++      else:
++        if retweet.media.len == 0:
++          var outer = Tweet()
++          parseLegacyMediaEntities(js, outer)
++          retweet.media = outer.media
++          retweet.attribution = outer.attribution
++          retweet.attributionLink = outer.attributionLink
++        result.retweet = some retweet
++        return
+ 
+   with reposts, js{"repostedStatusResults"}:
+     with rt, reposts{"result"}:
+       if "legacy" in rt or "rest_id" in rt:
+-        result.retweet = some parseGraphTweet(rt)
+-        return
++        var retweet = parseGraphTweet(rt)
++        if retweet.id == 0 and retweet.text.len == 0 and retweet.user.id.len == 0:
++          discard
++        else:
++          if retweet.media.len == 0:
++            var outer = Tweet()
++            parseLegacyMediaEntities(js, outer)
++            retweet.media = outer.media
++          result.retweet = some retweet
++          return
+ 
+   if jsCard.kind != JNull:
+     let name = jsCard{"name"}.getStr
+@@ -947,6 +986,16 @@ proc parseGraphPhotoRail*(js: JsonNode): PhotoRail =
+           if result.len == 16:
+             return
+ 
++proc parseGraphPhotoRailFromTweets*(threads: seq[Tweets]): PhotoRail =
++  result = @[]
++  for thread in threads:
++    for tweet in thread:
++      let photo = extractGalleryPhoto(tweet)
++      if photo.url.len > 0:
++        result.add photo
++      if result.len == 16:
++        return
++
+ proc parseGraphSearch*[T: User | Tweets | ListSearchResult](js: JsonNode; after=""): Result[T] =
+   result = Result[T](beginning: after.len == 0)
+ 
+diff --git a/src/parserutils.nim b/src/parserutils.nim
+index 4b8e0b4..345bbdd 100644
+--- a/src/parserutils.nim
++++ b/src/parserutils.nim
+@@ -435,9 +435,12 @@ proc expandBirdwatchEntities*(text: string; entities: JsonNode): string =
+   result = runes.replacedWith(replacements, 0 ..< runes.len)
+ 
+ proc extractGalleryPhoto*(t: Tweet): GalleryPhoto =
++  var source = t
++  if source.media.len == 0 and source.retweet.isSome:
++    source = source.retweet.get
+   let url =
+-    if t.media.len > 0: t.media[0].getThumb
+-    elif t.card.isSome: get(t.card).image
++    if source.media.len > 0: source.media[0].getThumb
++    elif source.card.isSome: get(source.card).image
+     else: ""
+ 
+   result = GalleryPhoto(url: url, tweetId: $t.id)
+diff --git a/src/redis_cache.nim b/src/redis_cache.nim
+index b9ddbcc..09d1dc6 100644
+--- a/src/redis_cache.nim
++++ b/src/redis_cache.nim
+@@ -170,8 +170,13 @@ proc getCachedBroadcast*(id: string): Future[Broadcast] {.async.} =
+     cached.deserialize(Broadcast)
+   else:
+     result = await getBroadcastInfo(id)
+-    await cache(result)
+-  result.m3u8Url = await fetchBroadcastStream(result.mediaKey)
++    if result.id.len > 0:
++      await cache(result)
++  if result.mediaKey.len > 0:
++    try:
++      result.m3u8Url = await fetchBroadcastStream(result.mediaKey)
++    except CatchableError:
++      discard
+ 
+ proc cache*(data: AudioSpace) {.async.} =
+   if data.id.len == 0: return
+@@ -186,7 +191,11 @@ proc getCachedAudioSpace*(id: string): Future[AudioSpace] {.async.} =
+   else:
+     result = await getAudioSpace(id)
+     await cache(result)
+-  result.m3u8Url = await fetchBroadcastStream(result.mediaKey)
++  if result.mediaKey.len > 0:
++    try:
++      result.m3u8Url = await fetchBroadcastStream(result.mediaKey)
++    except CatchableError:
++      discard
+ 
+ proc cache*(data: AccountInfo; name: string) {.async.} =
+   await setEx("ai:" & toLower(name), baseCacheTime * 24, compress(toFlatty(data)))
+diff --git a/src/views/general.nim b/src/views/general.nim
+index 4d62152..a979775 100644
+--- a/src/views/general.nim
++++ b/src/views/general.nim
+@@ -74,9 +74,10 @@ proc renderHead*(prefs: Prefs; cfg: Config; req: Request; titleText=""; desc="";
+       let oembedTitle = if titleText.len > 0: titleText else: "oEmbed"
+       link(rel="alternate", type="application/json+oembed", href=oembed, title=oembedTitle)
+ 
+-    if prefs.hlsPlayback:
+-      script(src="/js/hls.min.js", `defer`="")
+-      script(src="/js/hlsPlayback.js?v=1", `defer`="")
++    if prefs.mp4Playback or prefs.hlsPlayback:
++      if prefs.hlsPlayback:
++        script(src="/js/hls.min.js", `defer`="")
++      script(src="/js/hlsPlayback.js?v=2", `defer`="")
+ 
+     if prefs.infiniteScroll:
+       script(src="/js/infiniteScroll.js", `defer`="")
+diff --git a/src/views/tweet.nim b/src/views/tweet.nim
+index ce5726e..6634685 100644
+--- a/src/views/tweet.nim
++++ b/src/views/tweet.nim
+@@ -125,17 +125,18 @@ proc renderVideoAttachment(videoData: Video; prefs: Prefs; path=""; bigThumb=fal
+         vidUrl = vars.sortedByIt(it.resolution)[^1].url
+         source = if prefs.proxyVideos and vidUrl.startsWith("http"):
+                    getVidUrl(vidUrl) else: vidUrl
+-      case playbackType
+-      of mp4:
+-        video(poster=thumb, controls="", muted=prefs.muteVideos, preload=prefs.videoPreload):
+-          source(src=source, `type`="video/mp4")
+-      of m3u8, vmap:
+-        video(poster=thumb, data-url=source, data-autoload="false", muted=prefs.muteVideos)
++      let isHls = playbackType in {m3u8, vmap}
++      if isHls or prefs.disableVideoPreload:
++        video(poster=thumb, data-url=source, data-autoload="false",
++              data-type=(if isHls: "hls" else: "mp4"), muted=prefs.muteVideos)
+         verbatim "<div class=\"video-overlay\" onclick=\"playVideo(this)\">"
+         tdiv(class="overlay-circle"): span(class="overlay-triangle")
+         if videoData.durationMs > 0:
+           tdiv(class="overlay-duration"): text getDuration(videoData)
+         verbatim "</div>"
++      else:
++        video(poster=thumb, controls="", muted=prefs.muteVideos, preload=prefs.videoPreload):
++          source(src=source, `type`="video/mp4")
+     if videoData.available and (prefs.proxyVideos or not isPrefLocked("proxyVideos")):
+       let dlUrl = getVideoDownloadUrl(videoData)
+       if dlUrl.len > 0:

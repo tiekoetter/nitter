@@ -1,0 +1,312 @@
+diff --git a/nitter.example.conf b/nitter.example.conf
+index 2b865cd..74184ee 100644
+--- a/nitter.example.conf
++++ b/nitter.example.conf
+@@ -10,6 +10,7 @@ staticDir = "./public"
+ [Cache]
+ listMinutes = 240            # how long to cache list info (not the tweets, so keep it high)
+ rssMinutes = 10              # how long to cache rss queries
++userTweetsMinutes = 5        # how long to cache user timeline pages
+ redisHost = "localhost"      # Change to "nitter-redis" if using docker-compose
+ redisPort = 6379
+ redisPassword = ""
+diff --git a/public/js/infiniteScroll.js b/public/js/infiniteScroll.js
+index f79912f..9866b02 100644
+--- a/public/js/infiniteScroll.js
++++ b/public/js/infiniteScroll.js
+@@ -9,6 +9,15 @@ function getLoadMore(doc) {
+   return doc.querySelector(".show-more:not(.timeline-item)");
+ }
+ 
++function showNoMore(loadMore) {
++  loadMore.className = "timeline-footer";
++  loadMore.innerHTML = "";
++  const end = document.createElement("h2");
++  end.className = "timeline-end";
++  end.textContent = "No more items";
++  loadMore.appendChild(end);
++}
++
+ function getHrefs(selector) {
+   return new Set([...document.querySelectorAll(selector)].map(el => el.getAttribute("href")));
+ }
+@@ -169,6 +178,7 @@ document.addEventListener("DOMContentLoaded", function () {
+   const masonryEl = container?.querySelector(".gallery-masonry");
+   const masonry = masonryEl ? new Masonry(masonryEl) : null;
+   let loading = false;
++  let autoFollows = 0;
+ 
+   function handleScroll(failed) {
+     if (loading || html.scrollTop + html.clientHeight < html.scrollHeight - 3000) return;
+@@ -183,25 +193,37 @@ document.addEventListener("DOMContentLoaded", function () {
+ 
+     fetch(url)
+       .then(r => {
++        if (r.status === 204) return null;
+         if (r.status > 299) throw new Error("error");
+         return r.text();
+       })
+       .then(responseText => {
++        if (responseText === null || responseText.trim() === "") {
++          showNoMore(loadMore);
++          loading = false;
++          return;
++        }
+         const doc = new DOMParser().parseFromString(responseText, "text/html");
+         loadMore.remove();
+ 
++        let added = 0;
+         if (masonry) {
+           masonry.syncHeights();
+           const newMasonry = doc.querySelector(".gallery-masonry");
+           if (newMasonry) {
+             const knownHrefs = getHrefs(".gallery-masonry .tweet-link");
+-            masonry.addAll([...newMasonry.querySelectorAll(".timeline-item")].filter(item => !isDuplicate(item, knownHrefs)));
++            const items = [...newMasonry.querySelectorAll(".timeline-item")].filter(item => !isDuplicate(item, knownHrefs));
++            added = items.length;
++            masonry.addAll(items);
+           }
+         } else {
+           const knownHrefs = getHrefs(`${itemClass} .tweet-link`);
+           for (const item of doc.querySelectorAll(itemClass)) {
+-            if (item.className === "timeline-item show-more" || isDuplicate(item, knownHrefs)) continue;
++            if (item.className === "timeline-item show-more" ||
++                item.classList.contains("timeline-footer") ||
++                isDuplicate(item, knownHrefs)) continue;
+             isTweet ? container.appendChild(item) : insertBeforeLast(container, item);
++            added++;
+           }
+         }
+ 
+@@ -210,16 +232,45 @@ document.addEventListener("DOMContentLoaded", function () {
+         if (newLoadMore) {
+           isTweet ? container.appendChild(newLoadMore) : insertBeforeLast(container, newLoadMore);
+           if (masonry) newLoadMore.classList.add("masonry-visible");
++        } else {
++          const newFooter = doc.querySelector(".timeline-footer");
++          if (newFooter) {
++            isTweet ? container.appendChild(newFooter) : insertBeforeLast(container, newFooter);
++            if (masonry) newFooter.classList.add("masonry-visible");
++          }
++        }
++
++        if (added > 0) {
++          container.querySelector(".timeline-none")?.remove();
++        }
++
++        if (added >= 5) {
++          autoFollows = 0;
++        } else if (newLoadMore && autoFollows < 2) {
++          autoFollows++;
++          setTimeout(() => handleScroll(0), 300);
+         }
+       })
+       .catch(err => {
+         console.warn("Something went wrong.", err);
+-        if (failed > 3) { loadMore.children[0].text = "Error"; return; }
+-        loading = false;
+-        handleScroll((failed || 0) + 1);
++        if (failed > 3) {
++          loadMore.children[0].text = "Error";
++          loading = false;
++          return;
++        }
++        const delay = Math.min(2000, 250 * ((failed || 0) + 1));
++        setTimeout(() => {
++          loading = false;
++          handleScroll((failed || 0) + 1);
++        }, delay);
+       });
+   }
+ 
+   window.addEventListener("scroll", () => handleScroll());
++
++  const initialItems = document.querySelectorAll(itemClass).length;
++  if (getLoadMore(document) && (initialItems < 5 || document.querySelector(".timeline-none"))) {
++    setTimeout(() => handleScroll(0), 300);
++  }
+ });
+ // @license-end
+diff --git a/src/api.nim b/src/api.nim
+index 7f95954..d069bda 100644
+--- a/src/api.nim
++++ b/src/api.nim
+@@ -1,7 +1,7 @@
+ # SPDX-License-Identifier: AGPL-3.0-only
+ import asyncdispatch, httpclient, strutils, sequtils, sugar
+ import packedjson
+-import types, query, formatters, consts, apiutils, parser, utils
++import types, query, formatters, consts, apiutils, parser, utils, auth
+ import experimental/parser
+ 
+ # Helper to generate params object for GraphQL requests
+@@ -149,6 +149,8 @@ proc getGraphUserTweets*(id: string; kind: TimelineKind; after=""): Future[Profi
+       of TimelineKind.media: mediaUrl(id, cursor)
+       of TimelineKind.articles: userArticlesUrl(id, cursor)
+     js = await fetch(url)
++  if not js.hasTimelineInstructions:
++    raise rateLimitError()
+   result = parseGraphTimeline(js, after)
+ 
+ proc getGraphCommunity*(id: string): Future[Community] {.async.} =
+diff --git a/src/config.nim b/src/config.nim
+index 5242ba9..2e843b2 100644
+--- a/src/config.nim
++++ b/src/config.nim
+@@ -31,6 +31,7 @@ proc getConfig*(path: string): (Config, parseCfg.Config) =
+     # Cache
+     listCacheTime: cfg.get("Cache", "listMinutes", 120),
+     rssCacheTime: cfg.get("Cache", "rssMinutes", 10),
++    userTweetsCacheTime: cfg.get("Cache", "userTweetsMinutes", 5),
+ 
+     redisHost: cfg.get("Cache", "redisHost", "localhost"),
+     redisPort: cfg.get("Cache", "redisPort", 6379),
+diff --git a/src/parser.nim b/src/parser.nim
+index 239e484..8f199d4 100644
+--- a/src/parser.nim
++++ b/src/parser.nim
+@@ -914,14 +914,23 @@ proc extractTweetsFromEntry*(e: JsonNode): seq[Tweet] =
+   for tweet in extractTweetsFromModuleItems(e{"content", "items"}):
+     result.add tweet
+ 
++proc getTimelineInstructions(js: JsonNode): JsonNode =
++  select(
++    js{"data", "list", "timeline_response", "timeline", "instructions"},
++    select(
++      js{"data", "user", "result", "timeline", "timeline", "instructions"},
++      js{"data", "user_result", "result", "timeline_response", "timeline", "instructions"}
++    )
++  )
++
++proc hasTimelineInstructions*(js: JsonNode): bool =
++  let instructions = getTimelineInstructions(js)
++  instructions.notNull and instructions.len > 0
++
+ proc parseGraphTimeline*(js: JsonNode; after=""): Profile =
+   result = Profile(tweets: Timeline(beginning: after.len == 0))
+ 
+-  let instructions = ? select(
+-    js{"data", "list", "timeline_response", "timeline", "instructions"},
+-    js{"data", "user", "result", "timeline", "timeline", "instructions"},
+-    js{"data", "user_result", "result", "timeline_response", "timeline", "instructions"}
+-  )
++  let instructions = ? getTimelineInstructions(js)
+   if instructions.len == 0:
+     return
+ 
+diff --git a/src/redis_cache.nim b/src/redis_cache.nim
+index 076e2b2..c9fa6eb 100644
+--- a/src/redis_cache.nim
++++ b/src/redis_cache.nim
+@@ -7,12 +7,14 @@ import types, api, query
+ const
+   redisNil = "\0\0"
+   baseCacheTime = 60 * 60
++  emptyUserTweetsCacheTime = 5
+   searchPageCacheTime = 45
+ 
+ var
+   pool: RedisPool
+   rssCacheTime: int
+   listCacheTime*: int
++  userTweetsCacheTime: int
+ 
+ template dawait(future) =
+   discard await future
+@@ -29,6 +31,7 @@ proc fromFlatty*(s: string, i: var int, x: var DateTime) =
+ proc setCacheTimes*(cfg: Config) =
+   rssCacheTime = cfg.rssCacheTime * 60
+   listCacheTime = cfg.listCacheTime * 60
++  userTweetsCacheTime = cfg.userTweetsCacheTime * 60
+ 
+ proc migrate*(key, match: string) {.async.} =
+   pool.withAcquire(r):
+@@ -220,6 +223,24 @@ proc getCachedPhotoRail*(id: string): Future[PhotoRail] {.async.} =
+     result = await getPhotoRail(id)
+     await cache(result, id)
+ 
++proc userTweetsKey(userId: string; kind: TimelineKind; cursor: string): string =
++  "ut:" & userId & ":" & $ord(kind) & ":" & $hash(cursor)
++
++proc getCachedUserTweets*(userId: string; kind: TimelineKind;
++                          cursor=""): Future[Profile] {.async.} =
++  if userId.len == 0:
++    return
++  let key = userTweetsKey(userId, kind, cursor)
++  let data = await get(key)
++  if data != redisNil:
++    data.deserialize(Profile)
++    return
++
++  result = await getGraphUserTweets(userId, kind, cursor)
++  let empty = result.tweets.content.len == 0 and result.tweets.bottom.len == 0
++  let ttl = if empty: emptyUserTweetsCacheTime else: userTweetsCacheTime
++  await setEx(key, ttl, compress(toFlatty(result)))
++
+ proc getCachedTweetSearch*(query: Query; after=""): Future[Timeline] {.async.} =
+   let
+     key = "sp:" & $hash(genQueryParam(query) & "|" & $query.kind & "|" & after)
+diff --git a/src/routes/timeline.nim b/src/routes/timeline.nim
+index f0af0db..d527f25 100644
+--- a/src/routes/timeline.nim
++++ b/src/routes/timeline.nim
+@@ -73,10 +73,10 @@ proc fetchProfile*(after: string; query: Query; skipRail=false;
+ 
+   result =
+     case query.kind
+-    of posts: await getGraphUserTweets(userId, TimelineKind.tweets, after)
+-    of replies: await getGraphUserTweets(userId, TimelineKind.replies, after)
+-    of media: await getGraphUserTweets(userId, TimelineKind.media, after)
+-    of QueryKind.articles: await getGraphUserTweets(userId, TimelineKind.articles, after)
++    of posts: await getCachedUserTweets(userId, TimelineKind.tweets, after)
++    of replies: await getCachedUserTweets(userId, TimelineKind.replies, after)
++    of media: await getCachedUserTweets(userId, TimelineKind.media, after)
++    of QueryKind.articles: await getCachedUserTweets(userId, TimelineKind.articles, after)
+     else:
+       if emptyTweets:
+         Profile(tweets: Timeline(beginning: after.len == 0, query: query))
+@@ -230,7 +230,7 @@ proc createTimelineRouter*(cfg: Config) =
+           resp $renderTweetSearch(timeline, prefs, getPath())
+         else:
+           var profile = await fetchProfile(after, query, skipRail=true)
+-          if profile.tweets.content.len == 0: resp Http404
++          if profile.tweets.content.len == 0: resp Http204
+           profile.tweets.beginning = true
+           resp $renderTimelineTweets(profile.tweets, prefs, getPath())
+ 
+diff --git a/src/types.nim b/src/types.nim
+index fa7e24d..2759ae5 100644
+--- a/src/types.nim
++++ b/src/types.nim
+@@ -449,6 +449,7 @@ type
+ 
+     rssCacheTime*: int
+     listCacheTime*: int
++    userTweetsCacheTime*: int
+ 
+     redisHost*: string
+     redisPort*: int
+diff --git a/src/views/general.nim b/src/views/general.nim
+index a979775..365445e 100644
+--- a/src/views/general.nim
++++ b/src/views/general.nim
+@@ -80,7 +80,7 @@ proc renderHead*(prefs: Prefs; cfg: Config; req: Request; titleText=""; desc="";
+       script(src="/js/hlsPlayback.js?v=2", `defer`="")
+ 
+     if prefs.infiniteScroll:
+-      script(src="/js/infiniteScroll.js", `defer`="")
++      script(src="/js/infiniteScroll.js?v=3", `defer`="")
+ 
+     title:
+       if titleText.len > 0:
+diff --git a/src/views/timeline.nim b/src/views/timeline.nim
+index bf05b75..33a118d 100644
+--- a/src/views/timeline.nim
++++ b/src/views/timeline.nim
+@@ -244,4 +244,6 @@ proc renderTimelineTweets*(results: Timeline; prefs: Prefs; path: string;
+         renderMore(results.query, cursor)
+       elif results.bottom.len > 0:
+         renderMore(results.query, results.bottom)
++      else:
++        renderNoMore()
+       renderToTop()
