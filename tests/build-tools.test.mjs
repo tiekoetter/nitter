@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
@@ -191,21 +193,25 @@ esac
   });
 }
 
-for (const failHttp of [false, true]) {
-  test(`runtime smoke test ${failHttp ? 'fails and cleans up on HTTP errors' : 'checks the application and cleans up'}`, (t) => {
-    const f = fixture(t);
-    writeFileSync(join(f.directory, 'docker'), `#!/usr/bin/env bash
+function mockSmokeDocker(directory) {
+  writeFileSync(join(directory, 'docker'), `#!/usr/bin/env bash
 set -euo pipefail
 echo "$*" >> "$DOCKER_LOG"
 case "$1 $2" in
   "network create"|"run -d") echo container-id ;;
   "network rm"|"container inspect"|"rm -f") ;;
   "exec "*) echo PONG ;;
-  "port "*) echo 127.0.0.1:12345 ;;
+  "port "*) echo "\${HTTP_ADDRESS:-127.0.0.1:12345}" ;;
   "logs "*) echo "Container diagnostics" ;;
   *) echo "Unexpected Docker arguments: $*" >&2; exit 1 ;;
 esac
 `, { mode: 0o755 });
+}
+
+for (const failHttp of [false, true]) {
+  test(`runtime smoke test ${failHttp ? 'fails and cleans up on HTTP errors' : 'checks the application and cleans up'}`, (t) => {
+    const f = fixture(t);
+    mockSmokeDocker(f.directory);
     writeFileSync(join(f.directory, 'curl'), `#!/usr/bin/env bash
 set -euo pipefail
 if [[ "$FAIL_HTTP" == true ]]; then echo "HTTP failure" >&2; exit 22; fi
@@ -250,3 +256,51 @@ esac
     assert.match(commands, /network rm nitter-smoke-[^\n]+-network\n/);
   });
 }
+
+test('runtime smoke test recovers from a startup connection reset with real curl', async (t) => {
+  const f = fixture(t);
+  mockSmokeDocker(f.directory);
+  let aboutAttempts = 0;
+  const server = createServer((request, response) => {
+    if (request.url === '/about' && ++aboutAttempts === 1) {
+      request.socket.resetAndDestroy();
+      return;
+    }
+    const pages = {
+      '/about': '<title>Nitter smoke test</title>',
+      '/': 'Search disabled',
+      '/css/style.css': 'body { color: white; }',
+      '/favicon-32x32.png': 'image-data',
+    };
+    response.writeHead(pages[request.url] ? 200 : 404);
+    response.end(pages[request.url] ?? 'Not found');
+  });
+  t.after(() => new Promise((resolve, reject) => {
+    server.close((error) => error ? reject(error) : resolve());
+  }));
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  const child = spawn('bash', [
+    join(root, 'scripts/smoke-test.sh'), 'local/nitter:test', 'local/redis:test',
+  ], {
+    env: {
+      ...process.env,
+      PATH: `${f.directory}:${process.env.PATH}`,
+      DOCKER_LOG: join(f.directory, 'docker.log'),
+      HTTP_ADDRESS: `127.0.0.1:${address.port}`,
+      NO_PROXY: '127.0.0.1',
+      no_proxy: '127.0.0.1',
+    },
+  });
+  t.after(() => { if (child.exitCode === null) child.kill(); });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.on('data', (data) => { stdout += data; });
+  child.stderr.on('data', (data) => { stderr += data; });
+  const [status] = await once(child, 'close');
+  assert.equal(status, 0, stderr);
+  assert.equal(aboutAttempts, 2);
+  assert.match(stderr, /curl: \(56\)/);
+  assert.match(stdout, /Runtime smoke test passed/);
+});

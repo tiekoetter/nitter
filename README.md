@@ -128,6 +128,9 @@ Every build verifies tool images, runs the Nim customization tests, builds the
 application and assets, and starts the runtime image with Redis. About-page,
 homepage, CSS, and favicon checks must pass before publishing. These smoke tests
 use empty sessions and do not contact Twitter.
+The initial readiness request retries startup failures, including connection
+resets, within a bounded retry window. On failure, inspect the container state
+and logs printed by the smoke test before changing the timeout.
 
 Publishing automatically copies and verifies the required base images in GHCR.
 PRs and non-publishing runs use upstream images directly, so candidate tool

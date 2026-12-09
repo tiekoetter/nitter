@@ -14,7 +14,10 @@ cleanup() {
   local status=$?
   for container in "${app}" "${redis}"; do
     if docker container inspect "${container}" >/dev/null 2>&1; then
-      if [[ "${status}" != 0 ]]; then docker logs "${container}" >&2; fi
+      if [[ "${status}" != 0 ]]; then
+        docker container inspect --format '{{json .State}}' "${container}" >&2
+        docker logs "${container}" >&2
+      fi
       docker rm -f "${container}" >/dev/null
     fi
   done
@@ -68,7 +71,7 @@ docker run -d --platform linux/amd64 --name "${app}" --network "${network}" \
   --mount "type=bind,src=${fixture}/sessions.jsonl,dst=/src/sessions.jsonl,readonly" \
   "${image}" >/dev/null
 address="http://$(docker port "${app}" 8080/tcp)"
-curl --fail --silent --show-error --retry 30 --retry-connrefused \
+curl --fail --silent --show-error --retry 30 --retry-all-errors \
   --retry-delay 1 --retry-max-time 60 --max-time 3 \
   "${address}/about" > "${fixture}/about.html"
 grep -q '<title>Nitter smoke test</title>' "${fixture}/about.html"
