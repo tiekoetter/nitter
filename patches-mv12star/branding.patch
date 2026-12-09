@@ -28,23 +28,3 @@ index 4d113e4..e8010d1 100644
  Nitter is a free and open source alternative Twitter front-end focused on
  privacy and performance. The source is available at
  <https://codeberg.org/shitter/shitter>
-diff --git a/src/views/general.nim b/src/views/general.nim
-index b3eedea..f922cb4 100644
---- a/src/views/general.nim
-+++ b/src/views/general.nim
-@@ -10,6 +10,7 @@ import jester
- const
-   doctype = "<!DOCTYPE html>\n"
-   siteLogo = staticRead("../../public/logo-color-inline.svg")
-+  lp = staticRead("../../public/lp.svg")
- 
- proc toTheme(theme: string): string =
-   theme.toLowerAscii.replace(" ", "_")
-@@ -44,6 +45,7 @@ proc renderNavbar(cfg: Config; req: Request; rss, canonical: string): VNode =
-               button(`type`="submit")
-         if rss.len > 0:
-           icon "rss", title="RSS Feed", href=rss
-+        a(href="https://liberapay.com/tiekoetter"): verbatim lp
-         icon "info", title="About", href="/about"
-         icon "cog", title="Preferences", href=("/settings?referer=" & encodeUrl(path))
- 

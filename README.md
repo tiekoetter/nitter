@@ -53,7 +53,10 @@ for every setting:
   container. Mount that file when deploying; leave the setting empty to use
   the normal homepage.
 - Use `enableSearch`, `enableProfiles`, and the `enableRSS*` settings in
-  `[Config]` to control available features.
+  `[Config]` to control available features. With `enableSearch = false`, the
+  Shitter navbar offers only link rewriting: pasted x.com links (and existing
+  twitter.com aliases) redirect to their local equivalents, while text searches
+  and username lookups remain disabled.
 - Set `proxyImages` and `proxyVideos` in `[Preferences]`. Set their corresponding
   `proxyImagesLock` and `proxyVideosLock` values to `true` to prevent user overrides.
 

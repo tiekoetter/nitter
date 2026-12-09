@@ -108,18 +108,18 @@ index 64d6da9..54fe5dc 100644
  
  include "../views/opensearch.nimf"
  
-@@ -14,6 +14,11 @@ export search
- proc createSearchRouter*(cfg: Config) =
-   router search:
-     get "/search/?":
+@@ -21,3 +21,11 @@ proc createSearchRouter*(cfg: Config) =
 +      if not cfg.enableSearch:
++        let destination = rewriteTwitterLink(q)
++        if destination.len > 0:
++          redirect(destination)
 +        let xUrl = getTwitterLink(request.path, request.params)
 +        resp renderMain(renderDisabledFeature("Search", xUrl), request, cfg,
 +                        requestPrefs(), "Search disabled")
 +
-       let q = @"q"
-       if q.len > 500:
-         resp Http400, showError("Search input too long.", cfg)
+       let destination = parseTwitterLink(q)
+       if destination.len > 0:
+         redirect(destination)
 @@ -101,6 +106,8 @@ proc createSearchRouter*(cfg: Config) =
        redirect("/search?f=tweets&q=" & encodeUrl("#" & @"hash"))
  
@@ -258,3 +258,58 @@ index c34d3f5..deb12c1 100644
 +    p: text "This feature is disabled on this instance."
 +    a(class="disabled-feature-link icon-bird", href=xUrl):
 +      text " Open on X"
+diff --git a/src/utils.nim b/src/utils.nim
+--- a/src/utils.nim
++++ b/src/utils.nim
+@@ -180,3 +180,25 @@ proc parseTwitterLink*(input: string): string =
++proc rewriteTwitterLink*(input: string): string =
++  let text = input.strip
++  if text.len == 0 or text.anyIt(it.isSpaceAscii or it == '\\' or ord(it) < 32 or ord(it) == 127):
++    return
++
++  let url = try:
++      parseUri(if "://" in text: text else: https & text)
++    except ValueError:
++      return
++
++  if url.scheme.toLowerAscii notin ["http", "https"] or
++     url.hostname.toLowerAscii notin xDomains or
++     url.username.len > 0 or url.password.len > 0 or url.port.len > 0:
++    return
++
++  if url.path.startsWith("//"):
++    return
++  result = if url.path.len == 0: "/" else: url.path
++  if not result.startsWith("/"): return ""
++  if url.query.len > 0: result.add "?" & url.query
++  if url.anchor.len > 0: result.add "#" & url.anchor
++
+ proc validateNumber*(value: string): string =
+   if value.anyIt(not it.isDigit):
+     return ""
+diff --git a/src/views/general.nim b/src/views/general.nim
+--- a/src/views/general.nim
++++ b/src/views/general.nim
+@@ -31,5 +31,5 @@ proc renderNavbar(cfg: Config; req: Request; rss, canonical: string): VNode =
+       tdiv(class="nav-item right"):
+-        if req.path == "/search" or req.path == "/":
++        if cfg.enableSearch and (req.path == "/search" or req.path == "/"):
+           icon "search", title="Search", href="/search"
+         else:
+           tdiv(class="search-bar-nav"):
+@@ -37,10 +37,12 @@ proc renderNavbar(cfg: Config; req: Request; rss, canonical: string): VNode =
+               tdiv(class="search-field"):
+                 input(`type`="search", name="q", autofocus=false,
+-                      placeholder=" ", dir="auto", `aria-label`="Search")
++                      placeholder=" ", dir="auto",
++                      `aria-label`=(if cfg.enableSearch: "Search" else: "Paste x.com link"))
+                 span(class="search-hint long"):
+-                  text "[/] Search or paste link"
++                  text(if cfg.enableSearch: "[/] Search or paste link"
++                       else: "[/] Paste x.com link")
+                 span(class="search-hint short"):
+-                  text "Search"
++                  text(if cfg.enableSearch: "Search" else: "Paste link")
+               button(`type`="submit")
+         if rss.len > 0:
+           icon "rss", title="RSS Feed", href=rss

@@ -1,10 +1,71 @@
-import std/[os, parsecfg, strutils, tables, unittest]
-import markdown
+import std/[os, parsecfg, strutils, tables, unittest, uri]
+import jester, markdown
 import config, formatters, prefs, types, utils
+import views/general
+
+var cfg = types.Config(title: "Nitter test", hostname: "localhost", enableSearch: false)
+
+when declared(parseTwitterLink):
+  import routes/[router_utils, search]
+  import views/[search, feature]
+  import query, api, apiutils, redis_cache, multiuser
+
+  router linkOnlySearch:
+    extend search, ""
+
+proc requestFor(path: string): jester.Request =
+  initRequest(NativeRequest(url: parseUri(path), reqMethod: HttpGet,
+                            headers: newHttpHeaders()), newSettings())
 
 suite "Fork customizations":
   test "Markdown rendering and HTML stripping work together":
     check stripHtml(markdown("**hello**")).strip == "hello"
+
+  test "navbar does not include Liberapay":
+    let html = renderMain(renderError("test"), requestFor("/about"), cfg)
+    check "liberapay.com" notin html
+
+  when declared(parseTwitterLink):
+    test "disabled search rewrites links without enabling queries or mentions":
+      for input in ["https://x.com/example/status/123",
+                    "x.com/example/status/123",
+                    "https://twitter.com/example/status/123"]:
+        let response = waitFor linkOnlySearch.matcher(
+          requestFor("/search?q=" & encodeUrl(input)))
+        check response.code == Http303
+        check response.headers.get.toTable["Location"] == "/example/status/123"
+
+      for input in ["ordinary search", "@example", "example",
+                    "https://example.com/example/status/123",
+                    "https://x.com.evil.example/example",
+                    "https://x.com:443/example",
+                    "https://x.com//evil.example"]:
+        let response = waitFor linkOnlySearch.matcher(
+          requestFor("/search?q=" & encodeUrl(input)))
+        check response.code == Http200
+        check "Search disabled" in response.content
+
+      let response = waitFor linkOnlySearch.matcher(requestFor(
+        "/search?q=" & encodeUrl("https://x.com/example/media?view=grid#photos")))
+      check response.code == Http303
+      check response.headers.get.toTable["Location"] == "/example/media?view=grid#photos"
+
+    test "disabled search offers a link-only field while enabled search stays unchanged":
+      for path in ["/", "/search", "/about"]:
+        let html = renderMain(renderError("test"), requestFor(path), cfg)
+        check "Paste x.com link" in html
+        check "Search or paste link" notin html
+      var enabled = cfg
+      enabled.enableSearch = true
+      let html = renderMain(renderError("test"), requestFor("/about"), enabled)
+      check "Search or paste link" in html
+
+    test "enabled search retains username mention redirects":
+      cfg.enableSearch = true
+      defer: cfg.enableSearch = false
+      let response = waitFor linkOnlySearch.matcher(requestFor("/search?q=%40example"))
+      check response.code == Http303
+      check response.headers.get.toTable["Location"] == "/example"
 
   test "locked proxy preferences ignore cookies and URL overrides":
     var cfg = newConfig()
