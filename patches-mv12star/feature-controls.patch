@@ -96,7 +96,7 @@ index 558224a..f93b384 100644
        let
          prefs = requestPrefs()
 diff --git a/src/routes/search.nim b/src/routes/search.nim
-index 64d6da9..54fe5dc 100644
+index 64d6da9..bd8f016 100644
 --- a/src/routes/search.nim
 +++ b/src/routes/search.nim
 @@ -5,7 +5,7 @@ import jester
@@ -108,7 +108,10 @@ index 64d6da9..54fe5dc 100644
  
  include "../views/opensearch.nimf"
  
-@@ -21,3 +21,11 @@ proc createSearchRouter*(cfg: Config) =
+@@ -18,6 +18,14 @@ proc createSearchRouter*(cfg: Config) =
+       if q.len > 500:
+         resp Http400, showError("Search input too long.", cfg)
+ 
 +      if not cfg.enableSearch:
 +        let destination = rewriteTwitterLink(q)
 +        if destination.len > 0:
@@ -120,7 +123,7 @@ index 64d6da9..54fe5dc 100644
        let destination = parseTwitterLink(q)
        if destination.len > 0:
          redirect(destination)
-@@ -101,6 +106,8 @@ proc createSearchRouter*(cfg: Config) =
+@@ -101,6 +109,8 @@ proc createSearchRouter*(cfg: Config) =
        redirect("/search?f=tweets&q=" & encodeUrl("#" & @"hash"))
  
      get "/opensearch":
@@ -243,6 +246,43 @@ index 6c022cc..6fc49db 100644
      enableRSSUserTweets*: bool
      enableRSSUserReplies*: bool
      enableRSSUserMedia*: bool
+diff --git a/src/utils.nim b/src/utils.nim
+index 1594a79..c7ea5cd 100644
+--- a/src/utils.nim
++++ b/src/utils.nim
+@@ -177,6 +177,32 @@ proc parseTwitterLink*(input: string): string =
+         parts[4].isStatusId):
+       return "/" & name & "/status/" & parts[2]
+ 
++proc rewriteTwitterLink*(input: string): string =
++  ## Local path for an x.com link when search is disabled. Besides the links
++  ## parseTwitterLink understands, other content paths (profile tabs, lists,
++  ## articles) are accepted; queries and fragments are always dropped.
++  let text = input.strip
++  let url = try:
++      parseUri(if "://" in text: text else: https & text)
++    except ValueError:
++      return
++
++  if url.scheme.toLowerAscii notin ["http", "https"] or
++     url.hostname.toLowerAscii notin xDomains or
++     url.username.len > 0 or url.password.len > 0 or url.port.len > 0:
++    return
++
++  # The input is already percent-decoded, so only plain segments are safe to
++  # reuse in a redirect.
++  let parts = url.path.strip(chars={'/'}).split('/')
++  if parts[0].toLowerAscii in twitterAppPages or
++     parts.anyIt(it.len == 0 or not it.allCharsInSet(Letters + Digits + {'_', '-'})):
++    return
++
++  result = parseTwitterLink(text)
++  if result.len == 0:
++    result = "/" & parts.join("/")
++
+ proc validateNumber*(value: string): string =
+   if value.anyIt(not it.isDigit):
+     return ""
 diff --git a/src/views/feature.nim b/src/views/feature.nim
 index c34d3f5..deb12c1 100644
 --- a/src/views/feature.nim
@@ -258,46 +298,20 @@ index c34d3f5..deb12c1 100644
 +    p: text "This feature is disabled on this instance."
 +    a(class="disabled-feature-link icon-bird", href=xUrl):
 +      text " Open on X"
-diff --git a/src/utils.nim b/src/utils.nim
---- a/src/utils.nim
-+++ b/src/utils.nim
-@@ -180,3 +180,25 @@ proc parseTwitterLink*(input: string): string =
-+proc rewriteTwitterLink*(input: string): string =
-+  let text = input.strip
-+  if text.len == 0 or text.anyIt(it.isSpaceAscii or it == '\\' or ord(it) < 32 or ord(it) == 127):
-+    return
-+
-+  let url = try:
-+      parseUri(if "://" in text: text else: https & text)
-+    except ValueError:
-+      return
-+
-+  if url.scheme.toLowerAscii notin ["http", "https"] or
-+     url.hostname.toLowerAscii notin xDomains or
-+     url.username.len > 0 or url.password.len > 0 or url.port.len > 0:
-+    return
-+
-+  if url.path.startsWith("//"):
-+    return
-+  result = if url.path.len == 0: "/" else: url.path
-+  if not result.startsWith("/"): return ""
-+  if url.query.len > 0: result.add "?" & url.query
-+  if url.anchor.len > 0: result.add "#" & url.anchor
-+
- proc validateNumber*(value: string): string =
-   if value.anyIt(not it.isDigit):
-     return ""
 diff --git a/src/views/general.nim b/src/views/general.nim
+index 52212ba..ac1aed0 100644
 --- a/src/views/general.nim
 +++ b/src/views/general.nim
-@@ -31,5 +31,5 @@ proc renderNavbar(cfg: Config; req: Request; rss, canonical: string): VNode =
+@@ -29,18 +29,20 @@ proc renderNavbar(cfg: Config; req: Request; rss, canonical: string): VNode =
+       a(class="nav-logo", href="/", title=cfg.title): verbatim siteLogo
+ 
        tdiv(class="nav-item right"):
 -        if req.path == "/search" or req.path == "/":
 +        if cfg.enableSearch and (req.path == "/search" or req.path == "/"):
            icon "search", title="Search", href="/search"
          else:
            tdiv(class="search-bar-nav"):
-@@ -37,10 +37,12 @@ proc renderNavbar(cfg: Config; req: Request; rss, canonical: string): VNode =
+             form(`method`="get", action="/search", autocomplete="off"):
                tdiv(class="search-field"):
                  input(`type`="search", name="q", autofocus=false,
 -                      placeholder=" ", dir="auto", `aria-label`="Search")

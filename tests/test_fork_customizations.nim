@@ -26,29 +26,31 @@ suite "Fork customizations":
     check "liberapay.com" notin html
 
   when declared(parseTwitterLink):
-    test "disabled search rewrites links without enabling queries or mentions":
-      for input in ["https://x.com/example/status/123",
-                    "x.com/example/status/123",
-                    "https://twitter.com/example/status/123"]:
+    test "disabled search rewrites only x.com content links":
+      for (input, destination) in {
+        "https://x.com/example/status/123?s=20&t=AbCdEf": "/example/status/123",
+        "twitter.com/example/status/123/photo/1": "/example/status/123",
+        "https://X.com/example/media?view=grid#photos": "/example/media",
+        "https://x.com/i/lists/123": "/i/lists/123"}:
         let response = waitFor linkOnlySearch.matcher(
           requestFor("/search?q=" & encodeUrl(input)))
         check response.code == Http303
-        check response.headers.get.toTable["Location"] == "/example/status/123"
+        check response.headers.get.toTable["Location"] == destination
 
       for input in ["ordinary search", "@example", "example",
                     "https://example.com/example/status/123",
                     "https://x.com.evil.example/example",
                     "https://x.com:443/example",
-                    "https://x.com//evil.example"]:
+                    "https://x.com//evil.example",
+                    "https://x.com/i/..//evil.example",
+                    "https://x.com/example\r\nSet-Cookie: a=b",
+                    "https://x.com/example/caf%C3%A9",
+                    "https://x.com/home",
+                    "https://x.com/settings/account"]:
         let response = waitFor linkOnlySearch.matcher(
           requestFor("/search?q=" & encodeUrl(input)))
         check response.code == Http200
         check "Search disabled" in response.content
-
-      let response = waitFor linkOnlySearch.matcher(requestFor(
-        "/search?q=" & encodeUrl("https://x.com/example/media?view=grid#photos")))
-      check response.code == Http303
-      check response.headers.get.toTable["Location"] == "/example/media?view=grid#photos"
 
     test "disabled search offers a link-only field while enabled search stays unchanged":
       for path in ["/", "/search", "/about"]:
