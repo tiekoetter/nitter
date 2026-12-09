@@ -1,0 +1,817 @@
+diff --git a/nitter.example.conf b/nitter.example.conf
+index 7c3e0b6..05c9bbb 100644
+--- a/nitter.example.conf
++++ b/nitter.example.conf
+@@ -53,6 +53,9 @@ replaceTwitter = "shitter.thepixora.com"
+ #replaceYouTube = "redirect.invidious.io"
+ #replaceReddit = "redlib.thepixora.com"
+ proxyVideos = false
++proxyVideosLock = false       # lock proxyVideos to the configured default
++proxyImages = true
++proxyImagesLock = false       # lock proxyImages to the configured default
+ disableVideoPreload = true
+ hlsPlayback = true
+ infiniteScroll = true
+diff --git a/src/formatters.nim b/src/formatters.nim
+index 0722466..d4756d9 100644
+--- a/src/formatters.nim
++++ b/src/formatters.nim
+@@ -88,6 +88,12 @@ proc replaceUrls*(body: string; prefs: Prefs; absolute=""): string =
+   if absolute.len > 0 and "href" in result:
+     result = result.replace("href=\"/", &"href=\"{absolute}/")
+ 
++proc getCardLink*(card: Card; prefs: Prefs): string =
++  var url = card.url
++  if card.image.len > 0 and (url == card.image or url.startsWith("/pic/")):
++    url = getPicUrl(card.image, prefs.proxyImages)
++  replaceUrls(url, prefs)
++
+ proc getM3u8Url*(content: string): string =
+   var matches: array[1, string]
+   if re.find(content, m3u8Regex, matches) != -1:
+diff --git a/src/nitter.nim b/src/nitter.nim
+index 7ba21de..22e3b98 100644
+--- a/src/nitter.nim
++++ b/src/nitter.nim
+@@ -47,6 +47,7 @@ if cfg.hmacKey.len == 0 or cfg.hmacKey == "secretkey":
+   stderr.flushFile
+ setProxyEncoding(cfg.base64Media)
+ setProxyVideos(defaultPrefs.proxyVideos)
++setProxyImages(defaultPrefs.proxyImages)
+ setMaxHttpConns(cfg.httpMaxConns)
+ setHttpProxy(cfg.proxy, cfg.proxyAuth)
+ setApiProxy(cfg.apiProxy)
+diff --git a/src/prefs.nim b/src/prefs.nim
+index 1a75f75..3ab9be1 100644
+--- a/src/prefs.nim
++++ b/src/prefs.nim
+@@ -7,9 +7,15 @@ from parsecfg import nil
+ export genUpdatePrefs, genResetPrefs, genApplyPrefs
+ 
+ var defaultPrefs*: Prefs
++var lockedPrefs* = initTable[string, bool]()
++
++proc isPrefLocked*(name: string): bool =
++  lockedPrefs.getOrDefault(name, false)
+ 
+ proc updateDefaultPrefs*(cfg: parsecfg.Config) =
+   genDefaultPrefs()
++  lockedPrefs["proxyVideos"] = cfg.get("Preferences", "proxyVideosLock", false)
++  lockedPrefs["proxyImages"] = cfg.get("Preferences", "proxyImagesLock", false)
+ 
+ proc getPrefs*(cookies, params: Table[string, string]): Prefs =
+   result = defaultPrefs
+diff --git a/src/prefs_impl.nim b/src/prefs_impl.nim
+index 0f3b0bd..3e75d38 100644
+--- a/src/prefs_impl.nim
++++ b/src/prefs_impl.nim
+@@ -94,6 +94,9 @@ genPrefs:
+     hlsPlayback(checkbox, false):
+       "Enable HLS video streaming (requires JavaScript)"
+ 
++    proxyImages(checkbox, true):
++      "Proxy images through the server"
++
+     proxyVideos(checkbox, false):
+       "Proxy media streaming through the server (might be slow)"
+ 
+@@ -160,7 +163,7 @@ macro genParsePrefs*(prefs): untyped =
+       options = pref.options
+ 
+     result.add quote do:
+-      if `name` in `prefs`:
++      if not isPrefLocked(`name`) and `name` in `prefs`:
+         when `kind` == input or `name` == "theme":
+           result.`ident` = `prefs`[`name`]
+         elif `kind` == checkbox:
+@@ -182,20 +185,23 @@ macro genUpdatePrefs*(): untyped =
+       default = nnkDotExpr.newTree(ident("defaultPrefs"), ident(pref.name))
+ 
+     result.add quote do:
+-      let val = @`name`
+-      let isDefault =
+-        when `kind` == input or `name` == "theme":
+-          if `default`.len != val.len: false
+-          else: val == `default`
+-        elif `kind` == checkbox:
+-          (val == "on") == `default`
+-        else:
+-          val notin `options` or val == `default`
+-
+-      if isDefault:
++      if isPrefLocked(`name`):
+         savePref(`name`, "", `req`, expire=true)
+       else:
+-        savePref(`name`, val, `req`)
++        let val = @`name`
++        let isDefault =
++          when `kind` == input or `name` == "theme":
++            if `default`.len != val.len: false
++            else: val == `default`
++          elif `kind` == checkbox:
++            (val == "on") == `default`
++          else:
++            val notin `options` or val == `default`
++
++        if isDefault:
++          savePref(`name`, "", `req`, expire=true)
++        else:
++          savePref(`name`, val, `req`)
+ 
+ macro genResetPrefs*(): untyped =
+   result = nnkStmtList.newTree()
+@@ -216,13 +222,13 @@ macro genEncodePrefs*(prefs): untyped =
+ 
+     result.add quote do:
+       when `kind` == checkbox:
+-        if `prefs`.`ident` != `defaultIdent`:
++        if not isPrefLocked(`name`) and `prefs`.`ident` != `defaultIdent`:
+           if `prefs`.`ident`:
+             encPairs.add `name` & "=on"
+           else:
+             encPairs.add `name` & "="
+       else:
+-        if `prefs`.`ident` != `defaultIdent`:
++        if not isPrefLocked(`name`) and `prefs`.`ident` != `defaultIdent`:
+           encPairs.add `name` & "=" & `prefs`.`ident`
+ 
+ macro genApplyPrefs*(params, req): untyped =
+@@ -230,7 +236,9 @@ macro genApplyPrefs*(params, req): untyped =
+   for pref in allPrefs():
+     let name = newLit(pref.name)
+     result.add quote do:
+-      if `name` in `params`:
++      if isPrefLocked(`name`):
++        savePref(`name`, "", `req`, expire=true)
++      elif `name` in `params`:
+         savePref(`name`, `params`[`name`], `req`)
+       else:
+         savePref(`name`, "", `req`, expire=true)
+diff --git a/src/routes/broadcast.nim b/src/routes/broadcast.nim
+index 762040e..c52d883 100644
+--- a/src/routes/broadcast.nim
++++ b/src/routes/broadcast.nim
+@@ -42,6 +42,9 @@ proc createBroadcastRouter*(cfg: Config) =
+       redirect(bc.m3u8Url)
+ 
+     get "/i/broadcasts/@id/stream":
++      let prefs = requestPrefs()
++      cond not (isPrefLocked("proxyVideos") and not prefs.proxyVideos)
++
+       cond @"id".allCharsInSet({'a'..'z', 'A'..'Z', '0'..'9'})
+       var bc: Broadcast
+       try:
+@@ -56,4 +59,4 @@ proc createBroadcastRouter*(cfg: Config) =
+       if manifest.len == 0:
+         resp Http502
+ 
+-      resp proxifyVideo(manifest, requestPrefs().proxyVideos, bc.m3u8Url), m3u8Mime
++      resp proxifyVideo(manifest, prefs.proxyVideos, bc.m3u8Url), m3u8Mime
+diff --git a/src/routes/embed.nim b/src/routes/embed.nim
+index 3461b7d..b781ba3 100644
+--- a/src/routes/embed.nim
++++ b/src/routes/embed.nim
+@@ -61,7 +61,7 @@ proc createEmbedRouter*(cfg: Config) =
+         resp renderErrorEmbed("No video in tweet", prefs, cfg, request,
+                               tweetId=id, username=tweet.user.username)
+ 
+-      resp renderVideoEmbed(tweet, cfg, request)
++      resp renderVideoEmbed(tweet, cfg, request, prefs)
+ 
+     get "/@user/status/@id/embed":
+       let
+@@ -134,7 +134,7 @@ proc createEmbedRouter*(cfg: Config) =
+ 
+       if tweet.media.len > 0:
+         let
+-          thumb = getPicUrl(tweet.media[0].getThumb, prefs.proxyVideos)
++          thumb = getPicUrl(tweet.media[0].getThumb, prefs.proxyImages)
+           thumbUrl = if thumb.startsWith("http"): thumb else: getUrlPrefix(cfg) & thumb
+         response["thumbnail_url"] = %thumbUrl
+         response["thumbnail_width"] = %maxwidth
+diff --git a/src/routes/media.nim b/src/routes/media.nim
+index 3442916..b3d3e51 100644
+--- a/src/routes/media.nim
++++ b/src/routes/media.nim
+@@ -133,6 +133,9 @@ proc createMediaRouter*(cfg: Config) =
+       resp Http404
+ 
+     get re"^\/pic\/orig\/(enc)?\/?(.+)":
++      let prefs = requestPrefs()
++      cond not (isPrefLocked("proxyImages") and not prefs.proxyImages)
++
+       var url = decoded(request, 1)
+       cond "/amplify_video/" notin url
+       normalizeImgUrl(url)
+@@ -145,6 +148,9 @@ proc createMediaRouter*(cfg: Config) =
+       check code
+ 
+     get re"^\/pic\/(enc)?\/?(.+)":
++      let prefs = requestPrefs()
++      cond not (isPrefLocked("proxyImages") and not prefs.proxyImages)
++
+       var url = decoded(request, 1)
+       cond "/amplify_video/" notin url
+       normalizeImgUrl(url)
+@@ -157,6 +163,9 @@ proc createMediaRouter*(cfg: Config) =
+ 
+     get re"^\/video\/(enc)?\/?(.+)\/(.+)$":
+       let url = decoded(request, 2)
++      let prefs = requestPrefs()
++      cond not (isPrefLocked("proxyVideos") and not prefs.proxyVideos)
++
+       cond isTwitterUrl(url)
+ 
+       if getHmac(url) != request.matches[1]:
+@@ -176,6 +185,6 @@ proc createMediaRouter*(cfg: Config) =
+ 
+       if ".m3u8" in url:
+         let vid = await safeFetch(url)
+-        content = proxifyVideo(vid, requestPrefs().proxyVideos, url)
++        content = proxifyVideo(vid, prefs.proxyVideos, url)
+ 
+       resp content, m3u8Mime
+diff --git a/src/routes/space.nim b/src/routes/space.nim
+index bd956ea..d1362b1 100644
+--- a/src/routes/space.nim
++++ b/src/routes/space.nim
+@@ -29,8 +29,11 @@ proc createSpaceRouter*(cfg: Config) =
+       if sp.m3u8Url.len == 0:
+         resp Http404
+ 
++      let prefs = requestPrefs()
++      cond not (isPrefLocked("proxyVideos") and not prefs.proxyVideos)
++
+       let manifest = await safeFetch(sp.m3u8Url)
+       if manifest.len == 0:
+         resp Http502
+ 
+-      resp proxifyVideo(manifest, requestPrefs().proxyVideos, sp.m3u8Url), m3u8Mime
++      resp proxifyVideo(manifest, prefs.proxyVideos, sp.m3u8Url), m3u8Mime
+diff --git a/src/routes/status.nim b/src/routes/status.nim
+index 2fc7499..05799ca 100644
+--- a/src/routes/status.nim
++++ b/src/routes/status.nim
+@@ -58,7 +58,7 @@ proc createStatusRouter*(cfg: Config) =
+         video = getVideoEmbed(cfg, conv.tweet.id)
+       elif firstMediaKind == gifMedia:
+         images = @[conv.tweet.media[0].getThumb]
+-        video = getPicUrl(conv.tweet.media[0].gif.url, prefs.proxyVideos)
++        video = getVidUrl(conv.tweet.media[0].gif.url, prefs.proxyVideos)
+       elif conv.tweet.card.isSome():
+         let card = conv.tweet.card.get()
+         if card.image.len > 0:
+diff --git a/src/utils.nim b/src/utils.nim
+index 1594a79..d1b9a01 100644
+--- a/src/utils.nim
++++ b/src/utils.nim
+@@ -6,6 +6,7 @@ var
+   hmacKey: string
+   base64Media = false
+   proxyVideos* = false
++  proxyImages* = true
+ 
+ const
+   https* = "https://"
+@@ -45,6 +46,9 @@ proc setProxyEncoding*(state: bool) =
+ proc setProxyVideos*(state: bool) =
+   proxyVideos = state
+ 
++proc setProxyImages*(state: bool) =
++  proxyImages = state
++
+ proc getHmac*(data: string): string =
+   ($hmac(sha256, hmacKey, data))[0 .. 12]
+ 
+@@ -79,7 +83,7 @@ proc getPicUrl*(link: string; proxy: bool): string =
+     &"/pic/{encodeUrl(link)}"
+ 
+ proc getPicUrl*(link: string): string =
+-  getPicUrl(link, proxyVideos)
++  getPicUrl(link, proxyImages)
+ 
+ proc getOrigPicUrl*(link: string; proxy: bool): string =
+   if link.len == 0: return
+@@ -94,7 +98,7 @@ proc getOrigPicUrl*(link: string; proxy: bool): string =
+     &"/pic/orig/{encodeUrl(link)}"
+ 
+ proc getOrigPicUrl*(link: string): string =
+-  getOrigPicUrl(link, proxyVideos)
++  getOrigPicUrl(link, proxyImages)
+ 
+ proc mediaUrl*(url: string; proxy: bool; urlPrefix = ""): string =
+   ## Returns the media URL, prefixing it with `urlPrefix` only when it is
+diff --git a/src/views/about_account.nim b/src/views/about_account.nim
+index 8a3d603..ffe4ac7 100644
+--- a/src/views/about_account.nim
++++ b/src/views/about_account.nim
+@@ -16,7 +16,7 @@ proc renderAboutAccount*(info: AccountInfo; prefs: Prefs): VNode =
+   buildHtml(tdiv(class="about-account")):
+     tdiv(class="about-account-header"):
+       a(class="about-account-avatar", href=(&"/{info.username}")):
+-        genImg(getUserPic(info.userPic, "_200x200"), prefs.proxyVideos)
++        genImg(getUserPic(info.userPic, "_200x200"), prefs.proxyImages)
+       tdiv(class="about-account-name"):
+         linkUser(user, class="profile-card-fullname")
+         verifiedIcon(user)
+diff --git a/src/views/article.nim b/src/views/article.nim
+index 890805b..a4d665a 100644
+--- a/src/views/article.nim
++++ b/src/views/article.nim
+@@ -32,8 +32,8 @@ proc renderAtomicParagraph(paragraph: ArticleParagraph; article: Article;
+           video(src=getVidUrl(media.url, prefs.proxyVideos), controls="",
+                 preload=prefs.videoPreload)
+         else:
+-          a(href=getOrigPicUrl(media.url, prefs.proxyVideos), target="_blank"):
+-            img(src=getSmallPic(media.url, prefs.proxyVideos), alt=entity.caption, loading="lazy")
++          a(href=getOrigPicUrl(media.url, prefs.proxyImages), target="_blank"):
++            img(src=getSmallPic(media.url, prefs.proxyImages), alt=entity.caption, loading="lazy")
+       if entity.caption.len > 0:
+         p(class="article-media-caption"): text entity.caption
+   of "TWEET":
+@@ -199,7 +199,7 @@ proc renderArticle*(article: Article; tweets: Table[int64, Tweet];
+     tdiv(class="article-author"):
+       tdiv(class="article-author-row"):
+         a(class="article-avatar", href=("/" & author.username)):
+-          genImg(author.getUserPic("_bigger"), prefs.proxyVideos, class=prefs.getAvatarClass)
++          genImg(author.getUserPic("_bigger"), prefs.proxyImages, class=prefs.getAvatarClass)
+         tdiv(class="article-author-info"):
+           tdiv(class="article-author-name"):
+             linkUser(author, class="fullname")
+@@ -243,7 +243,7 @@ proc renderArticle*(article: Article; tweets: Table[int64, Tweet];
+ 
+   buildHtml(tdiv(class="article-page")):
+     if article.coverImage.len > 0:
+-      a(href=getOrigPicUrl(article.coverImage, prefs.proxyVideos), target="_blank"):
+-        img(class="article-cover", src=getSmallPic(article.coverImage, prefs.proxyVideos), alt="")
++      a(href=getOrigPicUrl(article.coverImage, prefs.proxyImages), target="_blank"):
++        img(class="article-cover", src=getSmallPic(article.coverImage, prefs.proxyImages), alt="")
+     main
+     renderToTop()
+diff --git a/src/views/broadcast.nim b/src/views/broadcast.nim
+index 195a3f0..891cead 100644
+--- a/src/views/broadcast.nim
++++ b/src/views/broadcast.nim
+@@ -8,7 +8,7 @@ import ".."/[types, utils, formatters]
+ proc renderBroadcast*(bc: Broadcast; prefs: Prefs; path: string): VNode =
+   let
+     isLive = bc.state == "RUNNING"
+-    thumb = getPicUrl(bc.thumb, prefs.proxyVideos)
++    thumb = getPicUrl(bc.thumb, prefs.proxyImages)
+     stateText =
+       if isLive: "LIVE"
+       elif bc.endTime.year > 1: "Ended " & bc.endTime.format("MMM d, YYYY")
+@@ -52,7 +52,7 @@ proc renderBroadcast*(bc: Broadcast; prefs: Prefs; path: string): VNode =
+ 
+         tdiv(class="broadcast-user-row"):
+           a(class="broadcast-user", href=("/" & bc.user.username)):
+-            genImg(getUserPic(bc.user.userPic, "_bigger"), prefs.proxyVideos)
++            genImg(getUserPic(bc.user.userPic, "_bigger"), prefs.proxyImages)
+             tdiv:
+               tdiv:
+                 strong: text bc.user.fullname
+diff --git a/src/views/community.nim b/src/views/community.nim
+index 5fc1003..33df6c4 100644
+--- a/src/views/community.nim
++++ b/src/views/community.nim
+@@ -91,7 +91,7 @@ proc renderCommunityAbout*(community: Community; moderators: seq[User]; prefs: P
+         for user in moderators:
+           tdiv(class="community-moderator"):
+             a(href=(&"/{user.username}")):
+-              genImg(user.getUserPic("_bigger"), prefs.proxyVideos, class="community-mod-avatar")
++              genImg(user.getUserPic("_bigger"), prefs.proxyImages, class="community-mod-avatar")
+             tdiv(class="community-mod-info"):
+               a(href=(&"/{user.username}"), class="community-mod-name"):
+                 text user.fullname
+@@ -104,8 +104,8 @@ proc renderCommunity*(body, nav: VNode; community: Community; prefs: Prefs): VNo
+   buildHtml(tdiv(class="timeline-container")):
+     if community.banner.len > 0:
+       tdiv(class="timeline-banner"):
+-        a(href=getPicUrl(community.banner, prefs.proxyVideos), target="_blank"):
+-          genImg(community.banner, prefs.proxyVideos)
++        a(href=getPicUrl(community.banner, prefs.proxyImages), target="_blank"):
++          genImg(community.banner, prefs.proxyImages)
+ 
+     tdiv(class="community-header"):
+       h1(class="community-name"):
+diff --git a/src/views/embed.nim b/src/views/embed.nim
+index 5136a35..135fe4e 100644
+--- a/src/views/embed.nim
++++ b/src/views/embed.nim
+@@ -2,28 +2,32 @@
+ import karax/[karaxdsl, vdom]
+ from jester import Request
+ 
+-import ".."/[types, formatters, prefs]
++import ".."/[types, formatters]
+ import general, tweet
+ 
+ const
+   doctype = "<!DOCTYPE html>\n"
+   embedResizeJs = staticRead("../../public/js/embedResize.js")
+ 
+-proc renderVideoEmbed*(tweet: Tweet; cfg: Config; req: Request): string =
++proc renderVideoEmbed*(tweet: Tweet; cfg: Config; req: Request;
++                       prefs: Prefs): string =
++  var embedPrefs = prefs
++  embedPrefs.hlsPlayback = true
++  embedPrefs.mp4Playback = true
++
+   let
+     video = tweet.getVideos()[0]
+     thumb = video.thumb
+     vidUrl = getVideoEmbed(cfg, tweet.id)
+-    prefs = Prefs(hlsPlayback: true, mp4Playback: true, proxyVideos: defaultPrefs.proxyVideos)
+     tweetUrl = getLink(tweet)
+ 
+   let node = buildHtml(html(lang="en")):
+-    renderHead(prefs, cfg, req, video=vidUrl, images=(@[thumb]))
++    renderHead(embedPrefs, cfg, req, video=vidUrl, images=(@[thumb]))
+     base(target="_blank")
+ 
+     body:
+       tdiv(class="embed-video"):
+-        renderVideo(video, prefs, "")
++        renderVideo(video, embedPrefs, "")
+         a(class="video-overlay-link", href=tweetUrl):
+           text "Watch on " & cfg.hostname
+ 
+diff --git a/src/views/general.nim b/src/views/general.nim
+index 52212ba..b3eedea 100644
+--- a/src/views/general.nim
++++ b/src/views/general.nim
+@@ -112,17 +112,17 @@ proc renderHead*(prefs: Prefs; cfg: Config; req: Request; titleText=""; desc="";
+     meta(property="og:locale", content="en_US")
+ 
+     if banner.len > 0 and not banner.startsWith('#'):
+-      let bannerUrl = getPicUrl(banner, prefs.proxyVideos)
++      let bannerUrl = getPicUrl(banner, prefs.proxyImages)
+       link(rel="preload", type="image/png", href=bannerUrl, `as`="image")
+ 
+     for url in images:
+       if url.len == 0: continue
+-      let preloadUrl = if "400x400" in url: getPicUrl(url, prefs.proxyVideos)
+-                       else: getSmallPic(url, prefs.proxyVideos)
++      let preloadUrl = if "400x400" in url: getPicUrl(url, prefs.proxyImages)
++                       else: getSmallPic(url, prefs.proxyImages)
+       link(rel="preload", type="image/png", href=preloadUrl, `as`="image")
+ 
+       let
+-        pic = getPicUrl(url, prefs.proxyVideos)
++        pic = getPicUrl(url, prefs.proxyImages)
+         image = if pic.startsWith("http"): pic else: getUrlPrefix(cfg) & pic
+       meta(property="og:image", content=image)
+       meta(property="twitter:image:src", content=image)
+diff --git a/src/views/list.nim b/src/views/list.nim
+index d25943f..0b03bc1 100644
+--- a/src/views/list.nim
++++ b/src/views/list.nim
+@@ -16,8 +16,8 @@ proc renderList*(body: VNode; query: Query; list: List; prefs: Prefs): VNode =
+   buildHtml(tdiv(class="timeline-container")):
+     if list.banner.len > 0:
+       tdiv(class="timeline-banner"):
+-        a(href=getPicUrl(list.banner, prefs.proxyVideos), target="_blank"):
+-          genImg(list.banner, prefs.proxyVideos)
++        a(href=getPicUrl(list.banner, prefs.proxyImages), target="_blank"):
++          genImg(list.banner, prefs.proxyImages)
+ 
+     tdiv(class="timeline-header"):
+       text &"\"{list.name}\" by @{list.username}"
+diff --git a/src/views/preferences.nim b/src/views/preferences.nim
+index b051a01..44c39b0 100644
+--- a/src/views/preferences.nim
++++ b/src/views/preferences.nim
+@@ -3,7 +3,7 @@ import tables, macros, strutils
+ import karax/[karaxdsl, vdom]
+ 
+ import renderutils
+-import ../types, ../prefs_impl
++import ../types, ../prefs, ../prefs_impl
+ 
+ macro renderPrefs*(): untyped =
+   result = nnkCall.newTree(
+@@ -22,7 +22,8 @@ macro renderPrefs*(): untyped =
+         nnkCall.newTree(procName, newLit(pref.name), newLit(pref.label), state))
+ 
+       case pref.kind
+-      of checkbox: discard
++      of checkbox:
++        stmt[0].add nnkCall.newTree(ident("isPrefLocked"), newLit(pref.name))
+       of input: stmt[0].add newLit(pref.placeholder)
+       of select:
+         if pref.name == "theme":
+diff --git a/src/views/profile.nim b/src/views/profile.nim
+index 9d045cf..b39f439 100644
+--- a/src/views/profile.nim
++++ b/src/views/profile.nim
+@@ -23,13 +23,13 @@ proc renderUserCard*(user: User; prefs: Prefs; info: AccountInfo): VNode =
+   buildHtml(tdiv(class="profile-card")):
+     tdiv(class="profile-card-info"):
+       let
+-        url = getPicUrl(user.getUserPic(), prefs.proxyVideos)
++        url = getPicUrl(user.getUserPic(), prefs.proxyImages)
+         size =
+           if prefs.autoplayGifs and user.userPic.endsWith("gif"): ""
+           else: "_400x400"
+ 
+       a(class="profile-card-avatar", href=url, target="_blank"):
+-        genImg(user.getUserPic(size), prefs.proxyVideos)
++        genImg(user.getUserPic(size), prefs.proxyImages)
+ 
+       tdiv(class="profile-card-tabs-name"):
+         linkUser(user, class="profile-card-fullname")
+@@ -95,7 +95,7 @@ proc renderPhotoRail(profile: Profile; prefs: Prefs): VNode =
+           if "format" in photo.url or "placeholder" in photo.url: ""
+           else: ":thumb"
+         a(href=(&"/{profile.user.username}/status/{photo.tweetId}#m")):
+-          genImg(photo.url & photoSuffix, prefs.proxyVideos)
++          genImg(photo.url & photoSuffix, prefs.proxyImages)
+ 
+ proc renderBanner(banner: string; prefs: Prefs): VNode =
+   buildHtml():
+@@ -104,7 +104,7 @@ proc renderBanner(banner: string; prefs: Prefs): VNode =
+     elif banner.startsWith('#'):
+       a(style={backgroundColor: banner})
+     else:
+-      a(href=getPicUrl(banner, prefs.proxyVideos), target="_blank"): genImg(banner, prefs.proxyVideos)
++      a(href=getPicUrl(banner, prefs.proxyImages), target="_blank"): genImg(banner, prefs.proxyImages)
+ 
+ proc renderProtected*(username: string): VNode =
+   buildHtml(tdiv(class="timeline-container")):
+diff --git a/src/views/renderutils.nim b/src/views/renderutils.nim
+index aca3c45..bb417e7 100644
+--- a/src/views/renderutils.nim
++++ b/src/views/renderutils.nim
+@@ -14,7 +14,7 @@ proc getSmallPic*(url: string; proxy: bool): string =
+   result = getPicUrl(result, proxy)
+ 
+ proc getSmallPic*(url: string): string =
+-  getSmallPic(url, proxyVideos)
++  getSmallPic(url, proxyImages)
+ 
+ proc getMediumPic*(url: string; proxy: bool): string =
+   if url.len == 0: return
+@@ -24,7 +24,7 @@ proc getMediumPic*(url: string; proxy: bool): string =
+   result = getPicUrl(result, proxy)
+ 
+ proc getMediumPic*(url: string): string =
+-  getMediumPic(url, proxyVideos)
++  getMediumPic(url, proxyImages)
+ 
+ proc icon*(icon: string; label=""; title=""; class=""; href=""): VNode =
+   var c = "icon-" & icon
+@@ -90,10 +90,10 @@ proc buttonReferer*(action, text, path: string; class=""; `method`="post"): VNod
+     button(`type`="submit"):
+       text text
+ 
+-proc genCheckbox*(pref, label: string; state: bool): VNode =
++proc genCheckbox*(pref, label: string; state: bool; disabled=false): VNode =
+   buildHtml(label(class="pref-group checkbox-container", title=pref)):
+     text label
+-    input(name=pref, `type`="checkbox", checked=state)
++    input(name=pref, `type`="checkbox", checked=state, disabled=disabled)
+     span(class="checkbox")
+ 
+ proc genInput*(pref, label, state, placeholder: string; class=""; autofocus=true): VNode =
+@@ -128,7 +128,7 @@ proc genImg*(url: string; proxy: bool; class=""; alt=""): VNode =
+     img(src=getPicUrl(url, proxy), class=class, alt=alt, loading="lazy")
+ 
+ proc genImg*(url: string; class=""; alt=""): VNode =
+-  genImg(url, proxyVideos, class, alt)
++  genImg(url, proxyImages, class, alt)
+ 
+ proc getTabClass*(query: Query; tab: QueryKind): string =
+   if query.kind == tab: "tab-item active"
+diff --git a/src/views/rss.nimf b/src/views/rss.nimf
+index 9df2ec1..c94948b 100644
+--- a/src/views/rss.nimf
++++ b/src/views/rss.nimf
+@@ -55,24 +55,25 @@ Twitter feed for: ${desc}. Generated by ${getUrlPrefix(cfg)}
+ #case media.kind
+ #of photoMedia:
+ #  let photo = media.photo
+-<img src="${mediaUrl(photo.url, prefs.proxyVideos, urlPrefix)}" style="max-width:250px;" />
++<img src="${mediaUrl(photo.url, prefs.proxyImages, urlPrefix)}" style="max-width:250px;" />
+ #of videoMedia:
+ #  let video = media.video
+ <a href="${urlPrefix}${tweet.getLink}">
+ <br>Video<br>
+-  <img src="${mediaUrl(video.thumb, prefs.proxyVideos, urlPrefix)}" style="max-width:250px;" />
++  <img src="${mediaUrl(video.thumb, prefs.proxyImages, urlPrefix)}" style="max-width:250px;" />
+ </a>
+ #of gifMedia:
+ #  let gif = media.gif
+-#  let thumb = mediaUrl(gif.thumb, prefs.proxyVideos, urlPrefix)
+-#  let url = mediaUrl(gif.url, prefs.proxyVideos, urlPrefix)
++#  let thumb = mediaUrl(gif.thumb, prefs.proxyImages, urlPrefix)
++#  let url = ((if prefs.proxyVideos: urlPrefix else: "") & getVidUrl(gif.url, prefs.proxyVideos))
+ <video poster="${thumb}" autoplay muted loop style="max-width:250px;">
+   <source src="${url}" type="video/mp4"></video>
+ #end case
+ #end proc
+ #
+ #proc renderRssCard(card: Card; prefs: Prefs; urlPrefix: string): string =
+-#let cardLink = if card.url.startsWith("/"): urlPrefix & card.url else: replaceUrls(card.url, prefs)
++#let rawCardLink = getCardLink(card, prefs)
++#let cardLink = if rawCardLink.startsWith("/"): urlPrefix & rawCardLink else: rawCardLink
+ #let title = xmltree.escape(card.title)
+ <hr/>
+ <b>Link</b><br>
+@@ -80,7 +81,7 @@ Twitter feed for: ${desc}. Generated by ${getUrlPrefix(cfg)}
+ <a href="${xmltree.escape(cardLink)}">
+ #end if
+ #if card.image.len > 0:
+-<img src="${mediaUrl(card.image, prefs.proxyVideos, urlPrefix)}" style="max-width:250px;" />
++<img src="${mediaUrl(card.image, prefs.proxyImages, urlPrefix)}" style="max-width:250px;" />
+ #end if
+ #if title.len > 0:
+ #  if card.image.len > 0:
+@@ -108,7 +109,7 @@ Twitter feed for: ${desc}. Generated by ${getUrlPrefix(cfg)}
+ <b>Article</b><br>
+ <a href="${link}">
+ #if article.coverImage.len > 0:
+-<img src="${mediaUrl(article.coverImage, prefs.proxyVideos, urlPrefix)}" style="max-width:250px;" />
++<img src="${mediaUrl(article.coverImage, prefs.proxyImages, urlPrefix)}" style="max-width:250px;" />
+ #end if
+ #if article.title.len > 0:
+ #  if article.coverImage.len > 0:
+@@ -245,7 +246,7 @@ ${renderRssTweet(quoteTweet, cfg, prefs)}
+     <image>
+       <title>${title}</title>
+       <link>${urlPrefix}/${profile.user.username}</link>
+-      <url>${mediaUrl(profile.user.getUserPic(style="_400x400"), prefs.proxyVideos, urlPrefix)}</url>
++      <url>${mediaUrl(profile.user.getUserPic(style="_400x400"), prefs.proxyImages, urlPrefix)}</url>
+       <width>128</width>
+       <height>128</height>
+     </image>
+diff --git a/src/views/space.nim b/src/views/space.nim
+index a8eb01f..51b8266 100644
+--- a/src/views/space.nim
++++ b/src/views/space.nim
+@@ -8,7 +8,7 @@ import ".."/[types, utils, formatters]
+ proc renderParticipant(p: SpaceParticipant; role: string; prefs: Prefs): VNode =
+   buildHtml(tdiv(class="space-participant")):
+     a(href=("/" & p.username)):
+-      genImg(p.avatarUrl.replace("_normal", "_bigger"), prefs.proxyVideos)
++      genImg(p.avatarUrl.replace("_normal", "_bigger"), prefs.proxyImages)
+       tdiv(class="participant-info"):
+         tdiv(class="participant-name"):
+           strong: text p.displayName
+diff --git a/src/views/timeline.nim b/src/views/timeline.nim
+index bca487a..f44a4f8 100644
+--- a/src/views/timeline.nim
++++ b/src/views/timeline.nim
+@@ -87,7 +87,7 @@ proc renderUser(user: User; prefs: Prefs): VNode =
+     tdiv(class="tweet-body profile-result"):
+       tdiv(class="tweet-header"):
+         a(class="tweet-avatar", href=("/" & user.username)):
+-          genImg(user.getUserPic("_bigger"), prefs.proxyVideos, class=prefs.getAvatarClass)
++          genImg(user.getUserPic("_bigger"), prefs.proxyImages, class=prefs.getAvatarClass)
+ 
+         tdiv(class="tweet-name-row"):
+           tdiv(class="fullname-and-username"):
+@@ -146,7 +146,7 @@ proc renderListCard(r: ListSearchResult; prefs: Prefs): VNode =
+     a(class="tweet-link", href=listUrl)
+     a(class="list-result-banner", href=listUrl):
+       if r.list.banner.len > 0:
+-        genImg(r.list.banner, prefs.proxyVideos)
++        genImg(r.list.banner, prefs.proxyImages)
+     tdiv(class="list-result-body"):
+       tdiv(class="list-result-title fullname-and-username"):
+         a(class="list-name fullname", href=listUrl): text r.list.name
+@@ -159,16 +159,16 @@ proc renderListCard(r: ListSearchResult; prefs: Prefs): VNode =
+           for i in 0 ..< r.facepiles.len:
+             if i == 0 and mentioned.len > 0:
+               a(class="facepile-link", href=("/" & mentioned)):
+-                genImg(r.facepiles[i], prefs.proxyVideos, class="list-facepile")
++                genImg(r.facepiles[i], prefs.proxyImages, class="list-facepile")
+             else:
+-              genImg(r.facepiles[i], prefs.proxyVideos, class="list-facepile")
++              genImg(r.facepiles[i], prefs.proxyImages, class="list-facepile")
+           renderMentionedText(r.followersContext)
+         else:
+           if r.owner.username.len > 0:
+             a(class="facepile-link", href=("/" & r.owner.username)):
+-              genImg(r.owner.getUserPic("_mini"), prefs.proxyVideos, class="list-facepile")
++              genImg(r.owner.getUserPic("_mini"), prefs.proxyImages, class="list-facepile")
+           else:
+-            genImg(r.owner.getUserPic("_mini"), prefs.proxyVideos, class="list-facepile")
++            genImg(r.owner.getUserPic("_mini"), prefs.proxyImages, class="list-facepile")
+           linkUser(r.owner, class="fullname")
+           linkUser(r.owner, class="username")
+       if r.list.description.len > 0:
+diff --git a/src/views/tweet.nim b/src/views/tweet.nim
+index 45b08e4..c703fd4 100644
+--- a/src/views/tweet.nim
++++ b/src/views/tweet.nim
+@@ -5,11 +5,12 @@ from jester import Request
+ 
+ import renderutils
+ import ".."/[types, utils, formatters]
++from ../prefs import isPrefLocked
+ 
+ const doctype = "<!DOCTYPE html>\n"
+ 
+ proc renderMiniAvatar*(user: User; prefs: Prefs): VNode =
+-  genImg(user.getUserPic("_mini"), prefs.proxyVideos, class=(prefs.getAvatarClass & " mini"))
++  genImg(user.getUserPic("_mini"), prefs.proxyImages, class=(prefs.getAvatarClass & " mini"))
+ 
+ proc renderArticleCard(preview: ArticlePreview; prefs: Prefs): VNode =
+   let url = "/i/article/" & $preview.tweetId
+@@ -18,7 +19,7 @@ proc renderArticleCard(preview: ArticlePreview; prefs: Prefs): VNode =
+       if preview.coverImage.len > 0:
+         tdiv(class="card-image-container"):
+           tdiv(class="card-image"):
+-            genImg(preview.coverImage, prefs.proxyVideos)
++            genImg(preview.coverImage, prefs.proxyImages)
+           span(class="article-card-badge"): text "Article"
+       tdiv(class="card-content-container"):
+         tdiv(class="card-content"):
+@@ -44,7 +45,7 @@ proc renderHeader(tweet: Tweet; retweet: string; pinned: bool; prefs: Prefs;
+         var size = "_bigger"
+         if not prefs.autoplayGifs and tweet.user.userPic.endsWith("gif"):
+           size = "_400x400"
+-        genImg(tweet.user.getUserPic(size), prefs.proxyVideos, class=prefs.getAvatarClass)
++        genImg(tweet.user.getUserPic(size), prefs.proxyImages, class=prefs.getAvatarClass)
+ 
+       tdiv(class="tweet-name-row"):
+         tdiv(class="fullname-and-username"):
+@@ -67,8 +68,8 @@ proc renderPhotoAttachment(photo: Photo; prefs: Prefs; bigThumb=false): VNode =
+       thumb = if named: photo.url
+               elif bigThumb: photo.url & mediumWebp
+               else: photo.url & smallWebp
+-    a(href=getOrigPicUrl(photo.url, prefs.proxyVideos), class="still-image", target="_blank"):
+-      genImg(thumb, prefs.proxyVideos, alt=photo.altText)
++    a(href=getOrigPicUrl(photo.url, prefs.proxyImages), class="still-image", target="_blank"):
++      genImg(thumb, prefs.proxyImages, alt=photo.altText)
+     if photo.altText.len > 0:
+       renderAltText(photo.altText)
+ 
+@@ -120,7 +121,7 @@ proc renderVideoAttachment(videoData: Video; prefs: Prefs; path=""; bigThumb=fal
+   let
+     playbackType = if not prefs.proxyVideos and videoData.hasMp4Url: mp4
+                    else: videoData.playbackType
+-    thumb = if bigThumb: getMediumPic(videoData.thumb, prefs.proxyVideos) else: getSmallPic(videoData.thumb, prefs.proxyVideos)
++    thumb = if bigThumb: getMediumPic(videoData.thumb, prefs.proxyImages) else: getSmallPic(videoData.thumb, prefs.proxyImages)
+ 
+   buildHtml(tdiv(class="attachment")):
+     if not videoData.available:
+@@ -147,7 +148,7 @@ proc renderVideoAttachment(videoData: Video; prefs: Prefs; path=""; bigThumb=fal
+       else:
+         video(poster=thumb, controls="", muted=prefs.muteVideos, preload=prefs.videoPreload):
+           source(src=source, `type`="video/mp4")
+-    if videoData.available:
++    if videoData.available and (prefs.proxyVideos or not isPrefLocked("proxyVideos")):
+       let dl = getVideoDownload(videoData, prefs)
+       if dl.url.len > 0:
+         a(class="video-download", href=dl.url, download=dl.filename,
+@@ -166,7 +167,7 @@ proc renderVideo*(video: Video; prefs: Prefs; path: string; bigThumb=false): VNo
+             p(class="card-description"): text video.description
+ 
+ proc renderGifAttachment(gif: Gif; prefs: Prefs; path=""): VNode =
+-  let thumb = getSmallPic(gif.thumb, prefs.proxyVideos)
++  let thumb = getSmallPic(gif.thumb, prefs.proxyImages)
+ 
+   buildHtml(tdiv(class="attachment")):
+     if not prefs.mp4Playback:
+@@ -174,11 +175,11 @@ proc renderGifAttachment(gif: Gif; prefs: Prefs; path=""): VNode =
+       renderVideoDisabled(mp4, path)
+     elif prefs.autoplayGifs:
+       video(class="gif", poster=thumb, autoplay="", muted="", loop=""):
+-        source(src=getPicUrl(gif.url, prefs.proxyVideos), `type`="video/mp4")
++        source(src=getVidUrl(gif.url, prefs.proxyVideos), `type`="video/mp4")
+     else:
+       video(class="gif", poster=thumb, controls="", muted="", loop="",
+             preload=prefs.videoPreload):
+-        source(src=getPicUrl(gif.url, prefs.proxyVideos), `type`="video/mp4")
++        source(src=getVidUrl(gif.url, prefs.proxyVideos), `type`="video/mp4")
+     if gif.altText.len > 0:
+       renderAltText(gif.altText)
+ 
+@@ -241,7 +242,7 @@ proc renderPoll(poll: Poll): VNode =
+ proc renderCardImage(card: Card; prefs: Prefs): VNode =
+   buildHtml(tdiv(class="card-image-container")):
+     tdiv(class="card-image"):
+-      genImg(card.image, prefs.proxyVideos)
++      genImg(card.image, prefs.proxyImages)
+       if card.kind == player:
+         tdiv(class="card-overlay"):
+           tdiv(class="overlay-circle"):
+@@ -261,7 +262,7 @@ proc renderBroadcastCard(card: Card; prefs: Prefs): VNode =
+       rel="noopener noreferrer", title="Open broadcast in a new tab to play"):
+       tdiv(class="card-image-container"):
+         tdiv(class="card-image"):
+-          genImg(card.image, prefs.proxyVideos)
++          genImg(card.image, prefs.proxyImages)
+           tdiv(class="broadcast-open-hint"):
+             icon "link"
+             text " Opens in a new tab to play"
+@@ -274,7 +275,7 @@ proc renderCard(card: Card; prefs: Prefs; path: string): VNode =
+ 
+   const smallCards = {app, player, summary, storeLink}
+   let large = if card.kind notin smallCards: " large" else: ""
+-  let url = replaceUrls(card.url, prefs)
++  let url = getCardLink(card, prefs)
+ 
+   buildHtml(tdiv(class=("card" & large))):
+     if card.video.isSome:

@@ -1,0 +1,67 @@
+diff --git a/src/views/about.nim b/src/views/about.nim
+index ffa0147..78830a7 100644
+--- a/src/views/about.nim
++++ b/src/views/about.nim
+@@ -2,29 +2,36 @@
+ import os, strutils, strformat
+ import karax/[karaxdsl, vdom]
+ 
+-# The version is read from git at compile time. It can optionally be overridden
+-# with -d:gitHash=... / -d:gitDate=... (e.g. when building without a .git dir).
+ const
+   gitHash {.strdefine.} = ""
+   gitDate {.strdefine.} = ""
+-
+-proc gitMeta(cmd: string): string {.compileTime.} =
+-  let res = gorgeEx(cmd)
+-  if res.exitCode == 0: res.output.strip() else: "unknown"
+-
+-when gitHash.len > 0:
+-  const hash = gitHash
+-else:
+-  const hash = gitMeta("git show -s --format=\"%h\"")
+-
+-when gitDate.len > 0:
+-  const date = gitDate
+-else:
+-  const date = gitMeta("git show -s --format=\"%cd\" --date=format:\"%Y.%m.%d\"")
++  gitForkHash {.strdefine.} = ""
++  gitForkRepo {.strdefine.} = ""
++
++proc buildMeta(definedValue, envName, command: string;
++               fallback="unknown"): string {.compileTime.} =
++  if definedValue.len > 0:
++    return definedValue
++  let envValue = getEnv(envName)
++  if envValue.len > 0:
++    return envValue
++  if command.len > 0:
++    let res = gorgeEx(command)
++    if res.exitCode == 0:
++      return res.output.strip()
++  fallback
+ 
+ const
++  date = buildMeta(gitDate, "NITTER_UPSTREAM_DATE",
++                   "git show -s --format=\"%cd\" --date=format:\"%Y.%m.%d\"")
++  hash = buildMeta(gitHash, "NITTER_UPSTREAM_HASH",
++                   "git show -s --format=\"%h\"")
++  forkHash = buildMeta(gitForkHash, "NITTER_FORK_HASH", "", "")
++  forkRepo = buildMeta(gitForkRepo, "NITTER_FORK_REPOSITORY", "",
++                       "tiekoetter/nitter")
+   link = "https://codeberg.org/shitter/shitter/commit/" & hash
+-  version = &"{date}-{hash}"
++  forkLink = "https://github.com/" & forkRepo & "/commit/" & forkHash
++  version = &"{date}-{hash[0 .. 6]}"
+ 
+ var aboutHtml: string
+ 
+@@ -42,3 +49,8 @@ proc renderAbout*(): VNode =
+     p:
+       text "Version "
+       a(href=link): text version
++    if forkHash.len > 0:
++      p:
++        small:
++          text "Fork commit "
++          a(href=forkLink): text forkHash[0 .. 6]

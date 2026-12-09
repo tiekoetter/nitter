@@ -1,0 +1,55 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "enabledManagers": ["custom.regex"],
+  "timezone": "Europe/Berlin",
+  "schedule": ["before 5am on monday"],
+  "prConcurrentLimit": 3,
+  "automerge": false,
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^build-tools\\.json$/"],
+      "matchStrings": [
+        "\"image\":\\s*\"(?<depName>[^\"]+)\",\\s*\"tag\":\\s*\"(?<currentValue>[^\"]+)\",\\s*\"digest\":\\s*\"(?<currentDigest>sha256:[a-f0-9]{64})\""
+      ],
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^build-tools\\.json$/"],
+      "matchStrings": ["\"go\":\\s*\"(?<currentValue>[^\"]+)\""],
+      "depNameTemplate": "go",
+      "datasourceTemplate": "golang-version",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^build-tools\\.json$/"],
+      "matchStrings": ["\"buildx\":\\s*\"(?<currentValue>[^\"]+)\""],
+      "depNameTemplate": "docker/buildx",
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^build-tools\\.json$/"],
+      "matchStrings": ["\"crane\":\\s*\"(?<currentValue>[^\"]+)\""],
+      "depNameTemplate": "google/go-containerregistry",
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "semver"
+    }
+  ],
+  "packageRules": [
+    {
+      "matchDatasources": ["docker"],
+      "pinDigests": true
+    },
+    {
+      "matchFileNames": ["build-tools.json"],
+      "matchUpdateTypes": ["digest", "pin", "patch", "minor"],
+      "groupName": "build toolchain"
+    }
+  ]
+}

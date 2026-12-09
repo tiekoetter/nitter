@@ -1,0 +1,93 @@
+diff --git a/nitter.example.conf b/nitter.example.conf
+index 68cf368..7c3e0b6 100644
+--- a/nitter.example.conf
++++ b/nitter.example.conf
+@@ -25,6 +25,7 @@ hmacKey = "secretkey"        # CHANGE THIS to a unique random value (e.g. `opens
+ base64Media = false          # use base64 encoding for proxied media urls
+ enableSearch = true          # allow search pages
+ enableProfiles = true        # allow profile, timeline, followers, and following pages
++customHomepage = ""          # Markdown file shown at / instead of search, e.g. ./public/md/home.md
+ enableRSS = true             # master switch, set to false to disable all RSS feeds
+ enableRSSUserTweets = true   # /@user/rss
+ enableRSSUserReplies = true  # /@user/with_replies/rss
+diff --git a/src/config.nim b/src/config.nim
+index 4440f48..5e5a50e 100644
+--- a/src/config.nim
++++ b/src/config.nim
+@@ -45,6 +45,7 @@ proc getConfig*(path: string): (Config, parseCfg.Config) =
+     minTokens: cfg.get("Config", "tokenCount", 10),
+     enableSearch: enableSearch,
+     enableProfiles: enableProfiles,
++    customHomepage: cfg.get("Config", "customHomepage", ""),
+     enableRSSUserTweets: enableProfiles and masterRss and cfg.get("Config", "enableRSSUserTweets", true),
+     enableRSSUserReplies: enableProfiles and masterRss and cfg.get("Config", "enableRSSUserReplies", true),
+     enableRSSUserMedia: enableProfiles and masterRss and cfg.get("Config", "enableRSSUserMedia", true),
+diff --git a/src/nitter.nim b/src/nitter.nim
+index 5212e59..7ba21de 100644
+--- a/src/nitter.nim
++++ b/src/nitter.nim
+@@ -7,7 +7,7 @@ from os import getEnv, normalizedPath
+ import jester
+ 
+ import types, config, prefs, formatters, redis_cache, http_pool, auth, apiutils
+-import views/[general, about, feature]
++import views/[general, about, feature, home]
+ import routes/[
+   preferences, timeline, status, media, search, rss, list, community, debug,
+   unsupported, embed, resolver, broadcast, space, article, router_utils]
+@@ -55,6 +55,7 @@ setMaxConcurrentReqs(cfg.maxConcurrentReqs)
+ setMaxRetries(cfg.maxRetries)
+ setRetryDelayMs(cfg.retryDelayMs)
+ initAboutPage(cfg.staticDir)
++initHomePage(cfg.customHomepage)
+ 
+ waitFor initRedisPool(cfg)
+ stdout.write &"Connected to Redis at {cfg.redisHost}:{cfg.redisPort}\n"
+@@ -94,6 +95,8 @@ routes:
+     applyUrlPrefs()
+ 
+   get "/":
++    if cfg.customHomepage.len > 0:
++      resp renderMain(renderHomePage(), request, cfg, requestPrefs())
+     if cfg.enableSearch:
+       resp renderMain(renderSearch(), request, cfg, requestPrefs())
+     resp renderMain(renderDisabledFeature("Search", "https://x.com/search"),
+diff --git a/src/types.nim b/src/types.nim
+index 6fc49db..a8ec628 100644
+--- a/src/types.nim
++++ b/src/types.nim
+@@ -441,6 +441,7 @@ type
+     minTokens*: int
+     enableSearch*: bool
+     enableProfiles*: bool
++    customHomepage*: string
+     enableRSSUserTweets*: bool
+     enableRSSUserReplies*: bool
+     enableRSSUserMedia*: bool
+diff --git a/src/views/home.nim b/src/views/home.nim
+new file mode 100644
+index 0000000..983c7eb
+--- /dev/null
++++ b/src/views/home.nim
+@@ -0,0 +1,21 @@
++# SPDX-License-Identifier: AGPL-3.0-only
++import markdown
++import karax/[karaxdsl, vdom]
++
++var homeHtml: string
++
++proc initHomePage*(path: string) =
++  if path.len == 0:
++    return
++
++  try:
++    homeHtml = markdown(readFile(path))
++  except IOError:
++    stderr.write "Custom home page Markdown file not found: " & path & "\n"
++    stderr.flushFile
++    homeHtml = "<h1>Custom home page unavailable</h1>" &
++               "<p>The configured Markdown file could not be read.</p>"
++
++proc renderHomePage*(): VNode =
++  buildHtml(tdiv(class="overlay-panel custom-homepage")):
++    verbatim homeHtml

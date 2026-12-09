@@ -1,0 +1,37 @@
+{
+  "go": "1.27.5",
+  "buildx": "v0.39.1",
+  "crane": "v0.22.1",
+  "images": {
+    "nim": {
+      "image": "nimlang/nim",
+      "tag": "2.2.6-alpine-regular",
+      "digest": "sha256:a08886c1076a40085c83fd682dcf8384facb73bd7fcba30c156272634e315806",
+      "mirror": "ghcr.io/tiekoetter/nitter-nim"
+    },
+    "mv12star": {
+      "image": "nimlang/nim",
+      "tag": "2.2.14",
+      "digest": "sha256:062936cd81a5c146d9044f9dbe64b4df5da7e607ce01d49ffb66a5f9da1472ac",
+      "mirror": "ghcr.io/tiekoetter/nitter-nim"
+    },
+    "alpine": {
+      "image": "alpine",
+      "tag": "3.24.2",
+      "digest": "sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6",
+      "mirror": "ghcr.io/tiekoetter/nitter-alpine"
+    },
+    "buildkit": {
+      "image": "moby/buildkit",
+      "tag": "v0.35.1",
+      "digest": "sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c",
+      "mirror": "ghcr.io/tiekoetter/nitter-buildkit"
+    },
+    "redis": {
+      "image": "redis",
+      "tag": "6.2.24-alpine3.22",
+      "digest": "sha256:3f9c6e23ed6bea3b41d0ef709fc164c1a0b7c00d5a21a60e0e9c33ada5496881",
+      "mirror": "ghcr.io/tiekoetter/nitter-redis"
+    }
+  }
+}

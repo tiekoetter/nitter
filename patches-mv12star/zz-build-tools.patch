@@ -1,0 +1,21 @@
+diff --git a/Dockerfile b/Dockerfile
+index d1065b6..8d42076 100644
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -1,4 +1,6 @@
+-FROM --platform=$BUILDPLATFORM ghcr.io/tiekoetter/nitter-nim:2.2.14 AS nim
++ARG NIM_IMAGE
++ARG ALPINE_IMAGE
++FROM --platform=$BUILDPLATFORM ${NIM_IMAGE} AS nim
+ 
+ ARG NITTER_UPSTREAM_DATE
+ ARG NITTER_UPSTREAM_HASH
+@@ -53,7 +55,7 @@ RUN --mount=type=cache,id=nimble-${TARGETPLATFORM},target=/root/.nimble,sharing=
+       nimble scss; \
+       nimble md'
+ 
+-FROM ghcr.io/tiekoetter/nitter-alpine:3.24.2
++FROM ${ALPINE_IMAGE}
+ WORKDIR /src/
+ RUN apk --no-cache add gcompat pcre ca-certificates openssl
+ COPY --from=nim /src/nitter/nitter ./

@@ -2,11 +2,21 @@ name: Mirror Docker base images
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    paths:
-      - .github/workflows/mirror-base-images.yml
+    inputs:
+      publish:
+        description: Copy verified images to GHCR
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      publish:
+        description: Copy verified images to GHCR
+        type: boolean
+        default: false
+    outputs:
+      images:
+        description: Verified linux/amd64 image references
+        value: ${{ jobs.mirror.outputs.images }}
 
 permissions:
   contents: read
@@ -14,46 +24,48 @@ permissions:
 
 jobs:
   mirror:
-    name: Copy base images to GHCR
+    name: Verify build tools and prepare images
     runs-on: ubuntu-latest
-
+    outputs:
+      images: ${{ steps.images.outputs.images }}
     steps:
+      - uses: actions/checkout@v7
+
+      - name: Read build tools
+        id: tools
+        run: echo "config=$(./scripts/build-tools.sh config)" >> "${GITHUB_OUTPUT}"
+
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
-          go-version: stable
+          go-version: ${{ fromJSON(steps.tools.outputs.config).go }}
           cache: false
 
-      - name: Install crane
+      - name: Install and test crane
         env:
           GOBIN: ${{ runner.temp }}/bin
-        run: go install github.com/google/go-containerregistry/cmd/crane@v0.22.1
+          CRANE_VERSION: ${{ fromJSON(steps.tools.outputs.config).crane }}
+        run: |
+          go install "github.com/google/go-containerregistry/cmd/crane@${CRANE_VERSION}"
+          "${GOBIN}/crane" version
+          echo "${GOBIN}" >> "${GITHUB_PATH}"
 
       - name: Log in to GHCR
+        if: inputs.publish && github.event_name != 'pull_request'
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          echo "${GHCR_TOKEN}" | "${RUNNER_TEMP}/bin/crane" auth login ghcr.io \
+          echo "${GHCR_TOKEN}" | crane auth login ghcr.io \
             --username "${GITHUB_ACTOR}" \
             --password-stdin
 
-      - name: Copy Nim base image
+      - name: Verify and resolve images
+        id: images
+        env:
+          PUBLISH: ${{ inputs.publish && github.event_name != 'pull_request' }}
         run: |
-          "${RUNNER_TEMP}/bin/crane" copy \
-            --platform linux/amd64 \
-            mirror.gcr.io/nimlang/nim:2.2.6-alpine-regular \
-            ghcr.io/tiekoetter/nitter-nim:2.2.6-alpine-regular
-
-      - name: Copy Alpine base image
-        run: |
-          "${RUNNER_TEMP}/bin/crane" copy \
-            --platform linux/amd64 \
-            public.ecr.aws/docker/library/alpine:3.24.2 \
-            ghcr.io/tiekoetter/nitter-alpine:3.24.2
-
-      - name: Copy BuildKit image
-        run: |
-          "${RUNNER_TEMP}/bin/crane" copy \
-            --platform linux/amd64 \
-            mirror.gcr.io/moby/buildkit:buildx-stable-1 \
-            ghcr.io/tiekoetter/nitter-buildkit:buildx-stable-1
+          set -euo pipefail
+          mode=upstream
+          if [[ "${PUBLISH}" == true ]]; then mode=mirror; fi
+          images="$(./scripts/build-tools.sh resolve "${mode}")"
+          echo "images=${images}" >> "${GITHUB_OUTPUT}"

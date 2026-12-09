@@ -2,3 +2,7 @@
 	path = zedeus/nitter
 	url = https://github.com/zedeus/nitter.git
 	branch = master
+[submodule "nitter-mv12star"]
+	path = nitter-mv12star
+	url = https://codeberg.org/shitter/shitter.git
+	branch = master

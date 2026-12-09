@@ -1,0 +1,50 @@
+diff --git a/public/md/about.md b/public/md/about.md
+index 4d113e4..e8010d1 100644
+--- a/public/md/about.md
++++ b/public/md/about.md
+@@ -1,5 +1,25 @@
+ # About
+ 
++## Tiekoetter.com
++
++Other services: [https://www.tiekoetter.com/services](https://www.tiekoetter.com/services)
++
++Forum: [https://forum.tiekoetter.com](https://forum.tiekoetter.com/)
++
++Due to high bot traffic this instance REQUIRES JavaScript to be enabled. This instance uses [Anubis](https://github.com/TecharoHQ/anubis) as a bot protection gateway.
++
++A drop-in replacement for x.com URLs is available in [xnologin.com](https://xnologin.com/). This is a mirror of this instance.
++
++Instance directory: [https://codeberg.org/shitter/shitter/wiki/Instances](https://codeberg.org/shitter/shitter/wiki/Instances)
++
++Instance status: [https://status.d420.de](https://status.d420.de/)
++
++Donating: [https://www.tiekoetter.com/donate](https://www.tiekoetter.com/donate)
++
++Impressum / Legal notice: [https://www.tiekoetter.com/legal-notice](https://www.tiekoetter.com/legal-notice)
++
++## Nitter
++
+ Nitter is a free and open source alternative Twitter front-end focused on
+ privacy and performance. The source is available at
+ <https://codeberg.org/shitter/shitter>
+diff --git a/src/views/general.nim b/src/views/general.nim
+index b3eedea..f922cb4 100644
+--- a/src/views/general.nim
++++ b/src/views/general.nim
+@@ -10,6 +10,7 @@ import jester
+ const
+   doctype = "<!DOCTYPE html>\n"
+   siteLogo = staticRead("../../public/logo-color-inline.svg")
++  lp = staticRead("../../public/lp.svg")
+ 
+ proc toTheme(theme: string): string =
+   theme.toLowerAscii.replace(" ", "_")
+@@ -44,6 +45,7 @@ proc renderNavbar(cfg: Config; req: Request; rss, canonical: string): VNode =
+               button(`type`="submit")
+         if rss.len > 0:
+           icon "rss", title="RSS Feed", href=rss
++        a(href="https://liberapay.com/tiekoetter"): verbatim lp
+         icon "info", title="About", href="/about"
+         icon "cog", title="Preferences", href=("/settings?referer=" & encodeUrl(path))
+ 

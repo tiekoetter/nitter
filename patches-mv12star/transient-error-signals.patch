@@ -1,0 +1,210 @@
+diff --git a/src/apiutils.nim b/src/apiutils.nim
+index 5570cf8..5bbdeb8 100644
+--- a/src/apiutils.nim
++++ b/src/apiutils.nim
+@@ -11,6 +11,53 @@ const
+   npCache = "x-np-cache"
+   errorsToSkip = {null, doesntExist, tweetNotFound, timeout, unauthorized, badRequest}
+ 
++# Error codes that describe the session or the service, never the requested
++# resource: timeout, auth failures, suspended session, rate limit, over
++# capacity, bad oauth timestamp, bad auth data, locked, csrf mismatch.
++# Codes about the resource itself (not found, suspended, protected, access
++# denied, ...) are left out on purpose, so removed content is never mistaken
++# for a failed request.
++const transientCodes = [29, 32, 64, 88, 89, 130, 135, 215, 239, 326, 353]
++
++proc hasContent(js: JsonNode): bool =
++  case js.kind
++  of JNull: false
++  of JObject:
++    for _, v in js.pairs:
++      if v.hasContent: return true
++    false
++  of JArray:
++    for v in js.items:
++      if v.hasContent: return true
++    false
++  else: true
++
++proc isTransientFailure*(js: JsonNode): bool =
++  ## True when a GraphQL reply says nothing about the requested resource: it is
++  ## not an object at all, or it carries no data together with an error that
++  ## blames the session or the service.
++  if js.kind != JObject:
++    return true
++  let errors = js{"errors"}
++  if errors.kind != JArray:
++    return false
++  var transient = false
++  for e in errors.items:
++    if e{"code"}.getInt in transientCodes:
++      transient = true
++      break
++  transient and not js{"data"}.hasContent
++
++proc isTransientFailure*(body: string): bool =
++  if body.len == 0 or body[0] != '{':
++    return true
++  if "\"errors\"" notin body:
++    return false
++  try:
++    result = parseJson(body).isTransientFailure
++  except CatchableError:
++    result = true
++
+ proc isCloudflareHtml*(body: string): bool =
+   ## Detect Cloudflare HTML error pages returned instead of JSON
+   if body.len < 14 or body[0] != '<': return false
+@@ -332,10 +379,16 @@ template fetchImpl(result, fetchBody) {.dirty.} =
+             if session.kind == guest:
+               invalidate(session)
+             raise rateLimitError()
++          elif errors in {noCsrf}:
++            raise rateLimitError()
+       elif result.startsWith("429 Too Many Requests"):
+         echo "[sessions] 429 error, API: ", url.path, ", session: ", session.pretty
+         raise rateLimitError()
+ 
++    if resp.status.startsWith("429") or resp.status.startsWith("5"):
++      echo "[sessions] ", resp.status, ", API: ", url.path, ", session: ", session.pretty
++      raise rateLimitError()
++
+     fetchBody
+ 
+     if resp.status == $Http400:
+@@ -402,6 +455,10 @@ proc fetch*(req: ApiReq): Future[JsonNode] {.async.} =
+           invalidate(session)
+           raise rateLimitError()
+ 
++      if "/graphql/" in url.path and result.isTransientFailure:
++        echo "[sessions] no usable reply, API: ", url.path, ", session: ", session.pretty
++        raise rateLimitError()
++
+ proc fetchRaw*(req: ApiReq): Future[string] {.async.} =
+   retry:
+     session = await getAndValidateSession(req, tried)
+@@ -411,3 +468,7 @@ proc fetchRaw*(req: ApiReq): Future[string] {.async.} =
+       if not (result.startsWith('{') or result.startsWith('[')):
+         echo resp.status, ": ", result, " --- url: ", url, ", session: ", session.pretty
+         result.setLen(0)
++
++      if "/graphql/" in url.path and result.isTransientFailure:
++        echo "[sessions] no usable reply, API: ", url.path, ", session: ", session.pretty
++        raise rateLimitError()
+diff --git a/src/nitter.nim b/src/nitter.nim
+index 22e3b98..bbf2283 100644
+--- a/src/nitter.nim
++++ b/src/nitter.nim
+@@ -14,6 +14,7 @@ import routes/[
+ 
+ const instancesUrl = "https://codeberg.org/shitter/shitter/wiki/Instances"
+ const issuesUrl = "https://codeberg.org/shitter/shitter/issues"
++const transientErrorHeader = "X-Nitter-Error"
+ 
+ let
+   configPath = getEnv("NITTER_CONF_FILE", "./nitter.conf")
+@@ -128,15 +129,18 @@ routes:
+ 
+   error BadClientError:
+     echo error.exc.name, ": ", error.exc.msg
++    setHeader(responseHeaders, transientErrorHeader, "network")
+     resp Http500, showError("Network error occurred, please try again.", cfg)
+ 
+   error RateLimitError:
+     const link = a("another instance", href = instancesUrl)
++    setHeader(responseHeaders, transientErrorHeader, "rate-limited")
+     resp Http429, showError(
+       &"Instance has been rate limited.<br>Try reloading the page or use {link}.", cfg)
+ 
+   error NoSessionsError:
+     const link = a("another instance", href = instancesUrl)
++    setHeader(responseHeaders, transientErrorHeader, "no-sessions")
+     resp Http429, showError(
+       &"Instance has no auth tokens, or is fully rate limited.<br>Try reloading the page or use {link}.", cfg)
+ 
+diff --git a/src/routes/broadcast.nim b/src/routes/broadcast.nim
+index c52d883..62e74c7 100644
+--- a/src/routes/broadcast.nim
++++ b/src/routes/broadcast.nim
+@@ -16,6 +16,10 @@ proc createBroadcastRouter*(cfg: Config) =
+       var bc: Broadcast
+       try:
+         bc = await getCachedBroadcast(@"id")
++      except RateLimitError as e:
++        raise e
++      except NoSessionsError as e:
++        raise e
+       except:
+         discard
+ 
+@@ -33,6 +37,10 @@ proc createBroadcastRouter*(cfg: Config) =
+       var bc: Broadcast
+       try:
+         bc = await getCachedBroadcast(@"id")
++      except RateLimitError as e:
++        raise e
++      except NoSessionsError as e:
++        raise e
+       except:
+         discard
+ 
+@@ -49,6 +57,10 @@ proc createBroadcastRouter*(cfg: Config) =
+       var bc: Broadcast
+       try:
+         bc = await getCachedBroadcast(@"id")
++      except RateLimitError as e:
++        raise e
++      except NoSessionsError as e:
++        raise e
+       except:
+         discard
+ 
+diff --git a/src/routes/media.nim b/src/routes/media.nim
+index b3d3e51..1ba827a 100644
+--- a/src/routes/media.nim
++++ b/src/routes/media.nim
+@@ -67,7 +67,12 @@ proc proxyMedia*(req: jester.Request; url: string): Future[HttpCode] {.async.} =
+             shouldRetry = true
+           else:
+             echo "[media] Proxying failed, status: $1, url: $2" % [res.status, fetchUrl]
+-            return Http404
++            # only a client error means the media is gone; anything else is
++            # a failing upstream and must not replace a cached copy
++            if res.status.startsWith("4") and
++               not (res.status.startsWith("408") or res.status.startsWith("429")):
++              return Http404
++            return Http502
+         else:
+           let hashed = $hash(url)
+           if request.headers.getOrDefault("If-None-Match") == hashed:
+@@ -101,7 +106,7 @@ proc proxyMedia*(req: jester.Request; url: string): Future[HttpCode] {.async.} =
+         shouldRetry = true
+       else:
+         echo "[media] Proxying exception, error: $1, url: $2" % [getCurrentExceptionMsg(), fetchUrl]
+-        result = Http404
++        result = Http502
+     finally:
+       client.close()
+     if not shouldRetry:
+diff --git a/src/routes/timeline.nim b/src/routes/timeline.nim
+index 6938286..c7c6ca0 100644
+--- a/src/routes/timeline.nim
++++ b/src/routes/timeline.nim
+@@ -87,6 +87,16 @@ proc fetchProfile*(after: string; query: Query; skipRail=false;
+             Profile(tweets: Timeline(beginning: after.len == 0, query: query))
+           else:
+             Profile(tweets: await getTimelineTweets(query, after))
++    except RateLimitError as e:
++      let fresh = await getGraphUser(name)
++      if fresh.suspended:
++        return Profile(user: User(username: name, suspended: true))
++      if fresh.id.len == 0:
++        return Profile(user: User(username: name))
++      if not fresh.protected:
++        raise e
++      return Profile(user: fresh,
++                     tweets: Timeline(beginning: after.len == 0, query: query))
+     except UserUnavailableError:
+       let fresh = await getGraphUser(name)
+       if fresh.protected or fresh.suspended or fresh.username.len > 0:

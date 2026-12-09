@@ -2,6 +2,19 @@ name: Build and publish Docker image
 
 on:
   workflow_dispatch:
+    inputs:
+      fork:
+        description: Fork to build
+        type: choice
+        options:
+          - all
+          - nitter
+          - mv12star
+        default: all
+      publish:
+        description: Publish images
+        type: boolean
+        default: true
   pull_request:
     branches:
       - main
@@ -23,48 +36,92 @@ env:
   IMAGE_NAME: ghcr.io/${{ github.repository }}
 
 jobs:
-  build:
-    name: Build and publish
+  changes:
+    name: Select builds
     runs-on: ubuntu-latest
+    outputs:
+      forks: ${{ steps.select.outputs.forks }}
+      tools: ${{ steps.tools.outputs.config }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Test build selection
+        run: bash tests/test-build-scripts.sh
+      - name: Test toolchain configuration
+        run: node --test tests/build-tools.test.mjs
+      - name: Read build tools
+        id: tools
+        run: echo "config=$(./scripts/build-tools.sh config)" >> "${GITHUB_OUTPUT}"
+      - id: select
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          FORK: ${{ inputs.fork }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [[ "${EVENT_NAME}" == workflow_dispatch ]]; then
+            case "${FORK}" in
+              all) echo 'forks=["nitter","mv12star"]' >> "${GITHUB_OUTPUT}" ;;
+              nitter) echo 'forks=["nitter"]' >> "${GITHUB_OUTPUT}" ;;
+              mv12star) echo 'forks=["mv12star"]' >> "${GITHUB_OUTPUT}" ;;
+              *) echo "Unknown fork: ${FORK}" >&2; exit 1 ;;
+            esac
+          elif [[ "${REF_TYPE}" == tag || "${PUSH_BEFORE}" == 0000000000000000000000000000000000000000 ]]; then
+            echo 'forks=["nitter","mv12star"]' >> "${GITHUB_OUTPUT}"
+          else
+            base="${PR_BASE:-${PUSH_BEFORE}}"
+            git cat-file -e "${base}^{commit}" || git fetch --no-tags origin "${base}"
+            ./scripts/select-builds.sh "${base}" "${GITHUB_SHA}" >> "${GITHUB_OUTPUT}"
+          fi
+
+  tools:
+    name: Prepare build tools
+    needs: changes
+    if: needs.changes.outputs.forks != '[]'
+    uses: ./.github/workflows/mirror-base-images.yml
+    with:
+      publish: ${{ github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.publish) }}
+
+  build:
+    name: Build and publish ${{ matrix.fork }}
+    needs: [changes, tools]
+    if: needs.changes.outputs.forks != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        fork: ${{ fromJSON(needs.changes.outputs.forks) }}
+    env:
+      SOURCE: ${{ matrix.fork == 'nitter' && 'zedeus/nitter' || 'nitter-mv12star' }}
+      PATCHES: ${{ matrix.fork == 'nitter' && 'patches' || 'patches-mv12star' }}
+      TAG_SUFFIX: ${{ matrix.fork == 'mv12star' && '-mv12star' || '' }}
+      DEFAULT_TAG: ${{ matrix.fork == 'nitter' && 'latest' || 'mv12star' }}
+      CACHE_SCOPE: ${{ matrix.fork == 'nitter' && 'nitter-build' || 'mv12star-build' }}
+      NIM_IMAGE: ${{ matrix.fork == 'nitter' && fromJSON(needs.tools.outputs.images).nim || fromJSON(needs.tools.outputs.images).mv12star }}
+      ALPINE_IMAGE: ${{ fromJSON(needs.tools.outputs.images).alpine }}
+      REDIS_IMAGE: ${{ fromJSON(needs.tools.outputs.images).redis }}
 
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
-        with:
-          submodules: recursive
+
+      - name: Initialize selected source
+        run: git submodule update --init --recursive -- "${SOURCE}"
 
       - name: Apply patches
-        shell: bash
+        run: ./scripts/apply-patches.sh "${SOURCE}" "${PATCHES}"
+
+      - name: Test customizations with selected Nim
         run: |
-          set -euo pipefail
-          shopt -s nullglob
-
-          patches=(patches/*.patch patches/*.diff)
-          if [ "${#patches[@]}" -eq 0 ]; then
-            echo "No patches to apply."
-            exit 0
-          fi
-
-          apply_patch() {
-            local patch="$1"
-            local patch_path="../../${patch}"
-            if ! grep -q '^ ' "${patch}"; then
-              git -C zedeus/nitter apply --unidiff-zero --check "${patch_path}"
-              git -C zedeus/nitter apply --unidiff-zero "${patch_path}"
-            elif git -C zedeus/nitter apply --check "${patch_path}" 2>/dev/null; then
-              git -C zedeus/nitter apply "${patch_path}"
-            elif git -C zedeus/nitter apply --3way --check "${patch_path}" 2>/dev/null; then
-              git -C zedeus/nitter apply --3way "${patch_path}"
-            else
-              git -C zedeus/nitter apply --unidiff-zero --check "${patch_path}"
-              git -C zedeus/nitter apply --unidiff-zero "${patch_path}"
-            fi
-          }
-
-          for patch in "${patches[@]}"; do
-            echo "Applying ${patch}"
-            apply_patch "${patch}"
-          done
+          docker run --rm --platform linux/amd64 \
+            --volume "${PWD}:/workspace:ro" \
+            --workdir "/workspace/${SOURCE}" "${NIM_IMAGE}" \
+            sh -ec 'nimble install -y --depsOnly
+              nim c -r --path:src --nimcache:/tmp/nimcache --out:/tmp/test_customizations \
+                /workspace/tests/test_fork_customizations.nim'
 
       - name: Extract build metadata
         id: build-meta
@@ -72,8 +129,8 @@ jobs:
         run: |
           set -euo pipefail
           {
-            echo "upstream-date=$(git -C zedeus/nitter show -s --format=%cd --date=format:%Y.%m.%d HEAD)"
-            echo "upstream-hash=$(git -C zedeus/nitter rev-parse HEAD)"
+            echo "upstream-date=$(git -C "${SOURCE}" show -s --format=%cd --date=format:%Y.%m.%d HEAD)"
+            echo "upstream-hash=$(git -C "${SOURCE}" rev-parse HEAD)"
             echo "fork-hash=${GITHUB_SHA}"
             echo "fork-repository=${GITHUB_REPOSITORY}"
           } >> "${GITHUB_OUTPUT}"
@@ -81,10 +138,11 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
         with:
-          driver-opts: image=ghcr.io/tiekoetter/nitter-buildkit:buildx-stable-1
+          version: ${{ fromJSON(needs.changes.outputs.tools).buildx }}
+          driver-opts: image=${{ fromJSON(needs.tools.outputs.images).buildkit }}
 
       - name: Log in to GHCR
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.publish)
         uses: docker/login-action@v4.8.0
         with:
           registry: ghcr.io
@@ -97,22 +155,45 @@ jobs:
         with:
           images: ${{ env.IMAGE_NAME }}
           tags: |
-            type=ref,event=branch
-            type=ref,event=tag
-            type=sha,prefix=sha-
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=ref,event=branch,suffix=${{ env.TAG_SUFFIX }}
+            type=ref,event=tag,suffix=${{ env.TAG_SUFFIX }}
+            type=sha,prefix=sha-,suffix=${{ env.TAG_SUFFIX }}
+            type=raw,value=${{ env.DEFAULT_TAG }},enable={{is_default_branch}}
+          flavor: |
+            latest=${{ matrix.fork == 'nitter' && 'auto' || 'false' }}
 
-      - name: Build and publish Docker image
+      - name: Build Docker image for validation
         uses: docker/build-push-action@v7
         with:
-          context: zedeus/nitter
-          push: ${{ github.event_name != 'pull_request' }}
-          cache-from: type=gha,scope=nitter-build
-          cache-to: type=gha,mode=max,scope=nitter-build
-          tags: ${{ steps.meta.outputs.tags }}
+          context: ${{ env.SOURCE }}
+          platforms: linux/amd64
+          load: true
+          push: false
+          cache-from: type=gha,scope=${{ env.CACHE_SCOPE }}
+          cache-to: type=gha,mode=max,scope=${{ env.CACHE_SCOPE }}
+          tags: |
+            nitter-test:${{ matrix.fork }}
+            ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
+            NIM_IMAGE=${{ env.NIM_IMAGE }}
+            ALPINE_IMAGE=${{ env.ALPINE_IMAGE }}
             NITTER_UPSTREAM_DATE=${{ steps.build-meta.outputs.upstream-date }}
             NITTER_UPSTREAM_HASH=${{ steps.build-meta.outputs.upstream-hash }}
             NITTER_FORK_HASH=${{ steps.build-meta.outputs.fork-hash }}
             NITTER_FORK_REPOSITORY=${{ steps.build-meta.outputs.fork-repository }}
+
+      - name: Smoke-test runtime image with Redis
+        env:
+          TEST_IMAGE: nitter-test:${{ matrix.fork }}
+        run: ./scripts/smoke-test.sh "${TEST_IMAGE}" "${REDIS_IMAGE}"
+
+      - name: Publish validated Docker image
+        if: github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.publish)
+        env:
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          set -euo pipefail
+          while IFS= read -r tag; do
+            if [[ -n "${tag}" ]]; then docker push "${tag}"; fi
+          done <<< "${IMAGE_TAGS}"

@@ -1,0 +1,38 @@
+diff --git a/Dockerfile b/Dockerfile
+index 81e4a65..d1065b6 100644
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -1,4 +1,13 @@
+-FROM --platform=$BUILDPLATFORM nimlang/nim:2.2.14 AS nim
++FROM --platform=$BUILDPLATFORM ghcr.io/tiekoetter/nitter-nim:2.2.14 AS nim
++
++ARG NITTER_UPSTREAM_DATE
++ARG NITTER_UPSTREAM_HASH
++ARG NITTER_FORK_HASH
++ARG NITTER_FORK_REPOSITORY
++ENV NITTER_UPSTREAM_DATE=${NITTER_UPSTREAM_DATE}
++ENV NITTER_UPSTREAM_HASH=${NITTER_UPSTREAM_HASH}
++ENV NITTER_FORK_HASH=${NITTER_FORK_HASH}
++ENV NITTER_FORK_REPOSITORY=${NITTER_FORK_REPOSITORY}
+ 
+ # Disable link-time optimization by default (faster build)
+ ARG ENABLE_LTO=0
+@@ -23,6 +32,9 @@ COPY nitter.nimble .
+ RUN --mount=type=cache,id=nimble-${TARGETPLATFORM},target=/root/.nimble,sharing=locked \
+     --mount=type=cache,id=nim-${TARGETPLATFORM},target=/root/.cache/nim,sharing=locked \
+     nimble install -y --depsOnly
++RUN --mount=type=cache,id=nimble-${TARGETPLATFORM},target=/root/.nimble,sharing=locked \
++    find /root/.nimble -name redpool.nimble \
++      -exec sed -i 's#https://github.com/zedeus/redis #redis #g' {} +
+ 
+ COPY . .
+ RUN --mount=type=cache,id=nimble-${TARGETPLATFORM},target=/root/.nimble,sharing=locked \
+@@ -41,7 +53,7 @@ RUN --mount=type=cache,id=nimble-${TARGETPLATFORM},target=/root/.nimble,sharing=
+       nimble scss; \
+       nimble md'
+ 
+-FROM alpine:latest
++FROM ghcr.io/tiekoetter/nitter-alpine:3.24.2
+ WORKDIR /src/
+ RUN apk --no-cache add gcompat pcre ca-certificates openssl
+ COPY --from=nim /src/nitter/nitter ./
