@@ -1,0 +1,21 @@
+diff --git a/nitter.nimble b/nitter.nimble
+--- a/nitter.nimble
++++ b/nitter.nimble
+@@ -17,7 +17,6 @@ requires "sass == 0.2.0"
+ requires "nimcrypto == 0.7.3"
+ requires "markdown == 0.8.8"
+-requires "htmlparser"
+ requires "packedjson#9e6fbb6"
+ requires "supersnappy == 2.1.4"
+ requires "redpool == 0.2.2"
+ requires "zippy == 0.10.19"
+diff --git a/src/formatters.nim b/src/formatters.nim
+--- a/src/formatters.nim
++++ b/src/formatters.nim
+@@ -1,5 +1,5 @@
+ # SPDX-License-Identifier: AGPL-3.0-only
+-import strutils, strformat, times, uri, tables, xmltree, pkg/htmlparser, htmlgen, math
++import strutils, strformat, times, uri, tables, xmltree, std/htmlparser, htmlgen, math
+ import std/[enumerate, re]
+ import types, utils, query
+ 

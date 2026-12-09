@@ -1,7 +1,11 @@
-import std/[os, parsecfg, tables, unittest]
-import config, prefs, types, utils
+import std/[os, parsecfg, strutils, tables, unittest]
+import markdown
+import config, formatters, prefs, types, utils
 
 suite "Fork customizations":
+  test "Markdown rendering and HTML stripping work together":
+    check stripHtml(markdown("**hello**")).strip == "hello"
+
   test "locked proxy preferences ignore cookies and URL overrides":
     var cfg = newConfig()
     cfg.setSectionKey("Preferences", "proxyVideos", "false")

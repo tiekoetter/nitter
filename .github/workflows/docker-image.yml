@@ -119,8 +119,9 @@ jobs:
           docker run --rm --platform linux/amd64 \
             --volume "${PWD}:/workspace:ro" \
             --workdir "/workspace/${SOURCE}" "${NIM_IMAGE}" \
-            sh -ec 'nimble install -y --depsOnly
-              nim c -r --path:src --nimcache:/tmp/nimcache --out:/tmp/test_customizations \
+            sh -ec 'git config --global --add safe.directory "$PWD"
+              nimble install -y --depsOnly
+              nimble c -r --path:src --nimcache:/tmp/nimcache --out:/tmp/test_customizations \
                 /workspace/tests/test_fork_customizations.nim'
 
       - name: Extract build metadata
