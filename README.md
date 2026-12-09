@@ -176,6 +176,10 @@ bash tests/test-build-scripts.sh
 node --test tests/build-tools.test.mjs
 ```
 
+CI installs the PCRE runtime in each compiler container and tests a writable
+temporary copy of the patched source. Keep the checkout read-only: Nimble may
+generate dependency-path files or update its configuration during testing.
+
 ### Keep a local Nim test environment
 
 Install a native Nim distribution under `.temp/nim/`. Keep its dependencies,

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -133,6 +133,63 @@ test('Renovate extracts every managed image and tool from the manifest', () => {
   ];
   assert.deepEqual(dependencies, expected);
 });
+
+for (const manager of ['apk', 'apt-get']) {
+  test(`compiler tests prepare PCRE and writable sources with ${manager}`, (t) => {
+    const f = fixture(t);
+    const source = join(f.directory, 'source');
+    const copy = join(f.directory, 'test-source');
+    mkdirSync(source);
+    writeFileSync(join(source, '.git'), 'gitdir: ../unavailable-submodule-metadata\n');
+    writeFileSync(join(source, 'config.nims'), '# original config\n');
+    for (const command of ['cp', 'rm']) {
+      symlinkSync(`/bin/${command}`, join(f.directory, command));
+    }
+    writeFileSync(join(f.directory, manager), `#!/bin/sh
+set -eu
+echo "${manager} $*" >> "$COMMAND_LOG"
+case "$*" in
+  "add --no-cache pcre"|"install -y --no-install-recommends libpcre3")
+    echo installed > "$PCRE_READY" ;;
+  update) ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o755 });
+    writeFileSync(join(f.directory, 'nimble'), `#!/bin/sh
+set -eu
+test -f "$PCRE_READY"
+test "$PWD" != "$ORIGINAL_SOURCE"
+test ! -e .git
+case "$1" in
+  install)
+    echo generated > nimble.paths
+    echo modified >> config.nims ;;
+  c)
+    test -f nimble.paths
+    echo "Customization tests executed" ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o755 });
+    const workflow = readFileSync(join(root, '.github/workflows/docker-image.yml'), 'utf8');
+    const script = workflow.match(/sh -ec '([\s\S]*?)'/)?.[1];
+    assert.ok(script, 'Missing customization-test container command');
+    const result = spawnSync('/bin/sh', ['-ec', script.replaceAll('/tmp/nitter-test-source', copy)], {
+      cwd: source,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: f.directory,
+        ORIGINAL_SOURCE: source,
+        PCRE_READY: join(f.directory, 'pcre-ready'),
+        COMMAND_LOG: join(f.directory, 'packages.log'),
+      },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Customization tests executed/);
+    assert.equal(readFileSync(join(source, 'config.nims'), 'utf8'), '# original config\n');
+    assert.equal(existsSync(join(source, 'nimble.paths')), false);
+  });
+}
 
 for (const failHttp of [false, true]) {
   test(`runtime smoke test ${failHttp ? 'fails and cleans up on HTTP errors' : 'checks the application and cleans up'}`, (t) => {
