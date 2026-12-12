@@ -26,24 +26,24 @@ suite "Fork customizations":
     check "liberapay.com" notin html
 
   when declared(parseTwitterLink):
-    test "disabled search redirects usernames and x.com content links":
+    proc submitSearch(input: string; navbar = false): ResponseData =
+      waitFor linkOnlySearch.matcher(requestFor(
+        "/search?q=" & encodeUrl(input) & (if navbar: "&lookup=1" else: "")))
+
+    test "disabled search redirects mentions and x.com content links":
       for (input, destination) in {
-        "elonmusk": "/elonmusk",
         "@elonmusk": "/elonmusk",
         "  @Example_123  ": "/Example_123",
-        "abcdefghijklmno": "/abcdefghijklmno",
         "https://x.com/example/status/123?s=20&t=AbCdEf": "/example/status/123",
         "twitter.com/example/status/123/photo/1": "/example/status/123",
         "https://X.com/example/media?view=grid#photos": "/example/media",
         "https://x.com/i/lists/123": "/i/lists/123"}:
-        let response = waitFor linkOnlySearch.matcher(
-          requestFor("/search?q=" & encodeUrl(input)))
+        let response = submitSearch(input)
         check response.code == Http303
         check response.headers.get.toTable["Location"] == destination
 
-      for input in ["ordinary search", "", "@", "@@example",
-                    "abcdefghijklmnop", "@abcdefghijklmnop", "example-name",
-                    "example/name", "example\r\nSet-Cookie",
+      for input in ["ordinary search", "", "@", "@@example", "elonmusk",
+                    "@home", "@abcdefghijklmnop",
                     "https://example.com/example/status/123",
                     "https://x.com.evil.example/example",
                     "https://x.com:443/example",
@@ -53,20 +53,37 @@ suite "Fork customizations":
                     "https://x.com/example/caf%C3%A9",
                     "https://x.com/home",
                     "https://x.com/settings/account"]:
-        let response = waitFor linkOnlySearch.matcher(
-          requestFor("/search?q=" & encodeUrl(input)))
+        let response = submitSearch(input)
+        check response.code == Http200
+        check "Search disabled" in response.content
+
+    test "disabled search treats bare words as usernames only from the navbar field":
+      for (input, destination) in {
+        "elonmusk": "/elonmusk",
+        "@elonmusk": "/elonmusk",
+        "abcdefghijklmno": "/abcdefghijklmno"}:
+        let response = submitSearch(input, navbar=true)
+        check response.code == Http303
+        check response.headers.get.toTable["Location"] == destination
+
+      for input in ["ordinary search", "", "home", "Settings",
+                    "abcdefghijklmnop", "example-name", "example/name",
+                    "example\r\nSet-Cookie"]:
+        let response = submitSearch(input, navbar=true)
         check response.code == Http200
         check "Search disabled" in response.content
 
     test "disabled search offers a username or link field while enabled search stays unchanged":
       for path in ["/", "/search", "/about"]:
         let html = renderMain(renderError("test"), requestFor(path), cfg)
-        check "Username or x.com link" in html
+        check "User or x.com link" in html
+        check "name=\"lookup\"" in html
         check "Search or paste link" notin html
       var enabled = cfg
       enabled.enableSearch = true
       let html = renderMain(renderError("test"), requestFor("/about"), enabled)
       check "Search or paste link" in html
+      check "name=\"lookup\"" notin html
 
     test "enabled search retains username mention redirects":
       cfg.enableSearch = true

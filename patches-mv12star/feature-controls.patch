@@ -96,7 +96,7 @@ index 558224a..f93b384 100644
        let
          prefs = requestPrefs()
 diff --git a/src/routes/search.nim b/src/routes/search.nim
-index 64d6da9..bd8f016 100644
+index 64d6da9..4de8c30 100644
 --- a/src/routes/search.nim
 +++ b/src/routes/search.nim
 @@ -5,7 +5,7 @@ import jester
@@ -115,9 +115,9 @@ index 64d6da9..bd8f016 100644
 +      if not cfg.enableSearch:
 +        var destination = rewriteTwitterLink(q)
 +        if destination.len == 0:
-+          destination = parseUserMention(q)
-+        if destination.len == 0 and q.strip.isProfileName:
-+          destination = "/" & q.strip
++          # Only the navbar field sends "lookup", so x.com-style search URLs
++          # for a single word are not mistaken for usernames.
++          destination = rewriteUsername(q, allowBare = @"lookup".len > 0)
 +        if destination.len > 0:
 +          redirect(destination)
 +        let xUrl = getTwitterLink(request.path, request.params)
@@ -251,10 +251,10 @@ index 6c022cc..6fc49db 100644
      enableRSSUserReplies*: bool
      enableRSSUserMedia*: bool
 diff --git a/src/utils.nim b/src/utils.nim
-index 1594a79..c7ea5cd 100644
+index 1594a79..726019a 100644
 --- a/src/utils.nim
 +++ b/src/utils.nim
-@@ -177,6 +177,32 @@ proc parseTwitterLink*(input: string): string =
+@@ -177,6 +177,44 @@ proc parseTwitterLink*(input: string): string =
          parts[4].isStatusId):
        return "/" & name & "/status/" & parts[2]
  
@@ -284,6 +284,18 @@ index 1594a79..c7ea5cd 100644
 +  if result.len == 0:
 +    result = "/" & parts.join("/")
 +
++proc rewriteUsername*(input: string; allowBare: bool): string =
++  ## Local profile path for a username when search is disabled, without
++  ## checking that the user exists. A mention is unambiguous, but a bare word
++  ## could equally be a search query, so the caller decides whether to accept it.
++  var name = input.strip
++  if name.startsWith('@'):
++    name = name[1..^1]
++  elif not allowBare:
++    return
++  if name.isProfileName and name.toLowerAscii notin twitterAppPages:
++    result = "/" & name
++
  proc validateNumber*(value: string): string =
    if value.anyIt(not it.isDigit):
      return ""
@@ -303,10 +315,10 @@ index c34d3f5..deb12c1 100644
 +    a(class="disabled-feature-link icon-bird", href=xUrl):
 +      text " Open on X"
 diff --git a/src/views/general.nim b/src/views/general.nim
-index 52212ba..ac1aed0 100644
+index 52212ba..2a11658 100644
 --- a/src/views/general.nim
 +++ b/src/views/general.nim
-@@ -29,18 +29,20 @@ proc renderNavbar(cfg: Config; req: Request; rss, canonical: string): VNode =
+@@ -29,19 +29,26 @@ proc renderNavbar(cfg: Config; req: Request; rss, canonical: string): VNode =
        a(class="nav-logo", href="/", title=cfg.title): verbatim siteLogo
  
        tdiv(class="nav-item right"):
@@ -324,10 +336,17 @@ index 52212ba..ac1aed0 100644
                  span(class="search-hint long"):
 -                  text "[/] Search or paste link"
 +                  text(if cfg.enableSearch: "[/] Search or paste link"
-+                       else: "[/] Username or x.com link")
++                       else: "[/] User or x.com link")
                  span(class="search-hint short"):
 -                  text "Search"
+-              button(`type`="submit")
 +                  text(if cfg.enableSearch: "Search" else: "User or link")
-               button(`type`="submit")
++              if cfg.enableSearch:
++                button(`type`="submit")
++              else:
++                # Sent with the form so bare words count as usernames. A hidden
++                # input would trip the CSS that hides the hint on filled inputs.
++                button(`type`="submit", name="lookup", value="1")
          if rss.len > 0:
            icon "rss", title="RSS Feed", href=rss
+         icon "info", title="About", href="/about"

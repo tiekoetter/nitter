@@ -57,8 +57,11 @@ for every setting:
   Shitter navbar accepts usernames (with or without `@`) and x.com links (or
   existing twitter.com aliases), redirecting them to their local equivalents
   without checking whether the user exists. Other text searches remain disabled.
-  Link query strings and fragments (such as share-tracking parameters) are dropped,
-  and X app pages such as `/home` or `/settings` are not rewritten.
+  A bare word counts as a username only when submitted from the navbar field, so
+  `/search?q=word` URLs still show the disabled page; `@name` redirects either
+  way. Link query strings and fragments (such as share-tracking parameters) are
+  dropped, and X app pages such as `/home` or `/settings` are not rewritten,
+  whether pasted as links or typed as names.
 - Set `proxyImages` and `proxyVideos` in `[Preferences]`. Set their corresponding
   `proxyImagesLock` and `proxyVideosLock` values to `true` to prevent user overrides.
 
