@@ -54,11 +54,11 @@ for every setting:
   the normal homepage.
 - Use `enableSearch`, `enableProfiles`, and the `enableRSS*` settings in
   `[Config]` to control available features. With `enableSearch = false`, the
-  Shitter navbar offers only link rewriting: pasted x.com links (and existing
-  twitter.com aliases) redirect to their local equivalents, while text searches
-  and username lookups remain disabled. Query strings and fragments (such as
-  share-tracking parameters) are dropped, and X app pages such as `/home` or
-  `/settings` are not rewritten.
+  Shitter navbar accepts usernames (with or without `@`) and x.com links (or
+  existing twitter.com aliases), redirecting them to their local equivalents
+  without checking whether the user exists. Other text searches remain disabled.
+  Link query strings and fragments (such as share-tracking parameters) are dropped,
+  and X app pages such as `/home` or `/settings` are not rewritten.
 - Set `proxyImages` and `proxyVideos` in `[Preferences]`. Set their corresponding
   `proxyImagesLock` and `proxyVideosLock` values to `true` to prevent user overrides.
 

@@ -108,12 +108,16 @@ index 64d6da9..bd8f016 100644
  
  include "../views/opensearch.nimf"
  
-@@ -18,6 +18,14 @@ proc createSearchRouter*(cfg: Config) =
+@@ -18,6 +18,18 @@ proc createSearchRouter*(cfg: Config) =
        if q.len > 500:
          resp Http400, showError("Search input too long.", cfg)
  
 +      if not cfg.enableSearch:
-+        let destination = rewriteTwitterLink(q)
++        var destination = rewriteTwitterLink(q)
++        if destination.len == 0:
++          destination = parseUserMention(q)
++        if destination.len == 0 and q.strip.isProfileName:
++          destination = "/" & q.strip
 +        if destination.len > 0:
 +          redirect(destination)
 +        let xUrl = getTwitterLink(request.path, request.params)
@@ -123,7 +127,7 @@ index 64d6da9..bd8f016 100644
        let destination = parseTwitterLink(q)
        if destination.len > 0:
          redirect(destination)
-@@ -101,6 +109,8 @@ proc createSearchRouter*(cfg: Config) =
+@@ -101,6 +113,8 @@ proc createSearchRouter*(cfg: Config) =
        redirect("/search?f=tweets&q=" & encodeUrl("#" & @"hash"))
  
      get "/opensearch":
@@ -316,14 +320,14 @@ index 52212ba..ac1aed0 100644
                  input(`type`="search", name="q", autofocus=false,
 -                      placeholder=" ", dir="auto", `aria-label`="Search")
 +                      placeholder=" ", dir="auto",
-+                      `aria-label`=(if cfg.enableSearch: "Search" else: "Paste x.com link"))
++                      `aria-label`=(if cfg.enableSearch: "Search" else: "Username or x.com link"))
                  span(class="search-hint long"):
 -                  text "[/] Search or paste link"
 +                  text(if cfg.enableSearch: "[/] Search or paste link"
-+                       else: "[/] Paste x.com link")
++                       else: "[/] Username or x.com link")
                  span(class="search-hint short"):
 -                  text "Search"
-+                  text(if cfg.enableSearch: "Search" else: "Paste link")
++                  text(if cfg.enableSearch: "Search" else: "User or link")
                button(`type`="submit")
          if rss.len > 0:
            icon "rss", title="RSS Feed", href=rss

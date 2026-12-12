@@ -26,8 +26,12 @@ suite "Fork customizations":
     check "liberapay.com" notin html
 
   when declared(parseTwitterLink):
-    test "disabled search rewrites only x.com content links":
+    test "disabled search redirects usernames and x.com content links":
       for (input, destination) in {
+        "elonmusk": "/elonmusk",
+        "@elonmusk": "/elonmusk",
+        "  @Example_123  ": "/Example_123",
+        "abcdefghijklmno": "/abcdefghijklmno",
         "https://x.com/example/status/123?s=20&t=AbCdEf": "/example/status/123",
         "twitter.com/example/status/123/photo/1": "/example/status/123",
         "https://X.com/example/media?view=grid#photos": "/example/media",
@@ -37,7 +41,9 @@ suite "Fork customizations":
         check response.code == Http303
         check response.headers.get.toTable["Location"] == destination
 
-      for input in ["ordinary search", "@example", "example",
+      for input in ["ordinary search", "", "@", "@@example",
+                    "abcdefghijklmnop", "@abcdefghijklmnop", "example-name",
+                    "example/name", "example\r\nSet-Cookie",
                     "https://example.com/example/status/123",
                     "https://x.com.evil.example/example",
                     "https://x.com:443/example",
@@ -52,10 +58,10 @@ suite "Fork customizations":
         check response.code == Http200
         check "Search disabled" in response.content
 
-    test "disabled search offers a link-only field while enabled search stays unchanged":
+    test "disabled search offers a username or link field while enabled search stays unchanged":
       for path in ["/", "/search", "/about"]:
         let html = renderMain(renderError("test"), requestFor(path), cfg)
-        check "Paste x.com link" in html
+        check "Username or x.com link" in html
         check "Search or paste link" notin html
       var enabled = cfg
       enabled.enableSearch = true
