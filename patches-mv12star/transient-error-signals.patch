@@ -1,5 +1,5 @@
 diff --git a/src/apiutils.nim b/src/apiutils.nim
-index 5570cf8..5bbdeb8 100644
+index 7a8e459..263bab2 100644
 --- a/src/apiutils.nim
 +++ b/src/apiutils.nim
 @@ -11,6 +11,53 @@ const
@@ -56,7 +56,7 @@ index 5570cf8..5bbdeb8 100644
  proc isCloudflareHtml*(body: string): bool =
    ## Detect Cloudflare HTML error pages returned instead of JSON
    if body.len < 14 or body[0] != '<': return false
-@@ -332,10 +379,16 @@ template fetchImpl(result, fetchBody) {.dirty.} =
+@@ -359,10 +406,16 @@ template fetchImpl(result, fetchBody) {.dirty.} =
              if session.kind == guest:
                invalidate(session)
              raise rateLimitError()
@@ -73,8 +73,8 @@ index 5570cf8..5bbdeb8 100644
      fetchBody
  
      if resp.status == $Http400:
-@@ -402,6 +455,10 @@ proc fetch*(req: ApiReq): Future[JsonNode] {.async.} =
-           invalidate(session)
+@@ -438,6 +491,10 @@ proc fetch*(req: ApiReq; guestUsed: ptr bool = nil): Future[JsonNode] {.async.}
+             forceGuest = true
            raise rateLimitError()
  
 +      if "/graphql/" in url.path and result.isTransientFailure:
@@ -82,9 +82,9 @@ index 5570cf8..5bbdeb8 100644
 +        raise rateLimitError()
 +
  proc fetchRaw*(req: ApiReq): Future[string] {.async.} =
+   var forceGuest = false
    retry:
-     session = await getAndValidateSession(req, tried)
-@@ -411,3 +468,7 @@ proc fetchRaw*(req: ApiReq): Future[string] {.async.} =
+@@ -449,3 +506,7 @@ proc fetchRaw*(req: ApiReq): Future[string] {.async.} =
        if not (result.startsWith('{') or result.startsWith('[')):
          echo resp.status, ": ", result, " --- url: ", url, ", session: ", session.pretty
          result.setLen(0)
@@ -188,7 +188,7 @@ index b3d3e51..1ba827a 100644
        client.close()
      if not shouldRetry:
 diff --git a/src/routes/timeline.nim b/src/routes/timeline.nim
-index 6938286..c7c6ca0 100644
+index 6938286..7aaa867 100644
 --- a/src/routes/timeline.nim
 +++ b/src/routes/timeline.nim
 @@ -87,6 +87,16 @@ proc fetchProfile*(after: string; query: Query; skipRail=false;
@@ -204,7 +204,7 @@ index 6938286..c7c6ca0 100644
 +      if not fresh.protected:
 +        raise e
 +      return Profile(user: fresh,
-+                     tweets: Timeline(beginning: after.len == 0, query: query))
++                   tweets: Timeline(beginning: after.len == 0, query: query))
      except UserUnavailableError:
        let fresh = await getGraphUser(name)
        if fresh.protected or fresh.suspended or fresh.username.len > 0:
