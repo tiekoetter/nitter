@@ -1,0 +1,35 @@
+diff --git a/src/views/general.nim b/src/views/general.nim
+--- a/src/views/general.nim
++++ b/src/views/general.nim
+@@ -13,6 +13,23 @@ const
+ proc toTheme(theme: string): string =
+   theme.toLowerAscii.replace(" ", "_")
+ 
++proc themeFavicon*(theme: string): string =
++  let color = case theme
++    of "dracula": "#bd93f9"
++    of "mastodon": "#9BAEC8"
++    of "pleroma": "#D8A070"
++    of "twitter", "auto", "auto_(twitter)": "#1DA1F2"
++    of "twitter_dark": "#1B95E0"
++    else: "#ff6c60"
++
++  var svg = siteLogo.replace("var(--accent)", color)
++  if theme == "auto" or theme == "auto_(twitter)":
++    let darkColor = if theme == "auto": "#ff6c60" else: "#1B95E0"
++    svg = svg.replace("</svg>", "<style>@media (prefers-color-scheme: dark) {" &
++      "path { fill: " & darkColor & "; }}</style></svg>")
++
++  "data:image/svg+xml," & encodeUrl(svg, usePlus=false)
++
+ proc renderNavbar(cfg: Config; req: Request; rss, canonical: string): VNode =
+   var path = req.params.getOrDefault("referer")
+   if path.len == 0:
+@@ -62,6 +79,7 @@ proc renderHead*(prefs: Prefs; cfg: Config; req: Request; titleText=""; desc="";
+     link(rel="apple-touch-icon", sizes="180x180", href="/apple-touch-icon.png")
+     link(rel="icon", type="image/png", sizes="32x32", href="/favicon-32x32.png")
+     link(rel="icon", type="image/png", sizes="16x16", href="/favicon-16x16.png")
++    link(rel="icon", type="image/svg+xml", href=themeFavicon(theme))
+     link(rel="manifest", href="/site.webmanifest")
+     link(rel="mask-icon", href="/safari-pinned-tab.svg", color="#ff6c60")
+     link(rel="search", type="application/opensearchdescription+xml", title=cfg.title,

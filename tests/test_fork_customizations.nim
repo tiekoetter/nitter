@@ -5,7 +5,7 @@ import views/general
 
 var cfg = types.Config(title: "Nitter test", hostname: "localhost", enableSearch: false)
 
-when declared(parseTwitterLink):
+when declared(themeFavicon):
   import routes/[router_utils, search]
   import views/[search, feature]
   import query, api, apiutils, redis_cache, multiuser
@@ -24,6 +24,54 @@ suite "Fork customizations":
   test "navbar does not include Liberapay":
     let html = renderMain(renderError("test"), requestFor("/about"), cfg)
     check "liberapay.com" notin html
+
+  when declared(parseTwitterLink):
+    test "browser favicon follows the selected theme":
+      for (theme, color) in {
+        "Nitter": "#ff6c60",
+        "Black": "#ff6c60",
+        "Dracula": "#bd93f9",
+        "Mastodon": "#9BAEC8",
+        "Pleroma": "#D8A070",
+        "Twitter": "#1DA1F2",
+        "Twitter Dark": "#1B95E0",
+        "Unknown": "#ff6c60"}:
+        var preferences = defaultPrefs
+        preferences.theme = theme
+        let html = renderMain(renderError("test"), requestFor("/"), cfg, preferences)
+        let prefix = "data:image/svg+xml,"
+        let start = html.find(prefix)
+        require start >= 0
+        let finish = html.find('"', start)
+        require finish > start
+        let svg = decodeUrl(html[start + prefix.len ..< finish], decodePlus=false)
+        check "fill=\"" & color & "\"" in svg
+        check "<svg" in svg
+        check "prefers-color-scheme" notin svg
+        check "/favicon-32x32.png" in html
+        if theme notin ["Nitter", "Unknown"]:
+          let css = readFile("public/css/themes/" &
+                             theme.toLowerAscii.replace(" ", "_") & ".css")
+          check "--accent: " & color.toLowerAscii in css.toLowerAscii
+        elif theme == "Nitter":
+          check "$accent: " & color in readFile("src/sass/include/_variables.scss")
+
+    test "automatic theme favicons follow the system color scheme":
+      for (theme, darkColor) in {
+        "Auto": "#ff6c60",
+        "Auto (Twitter)": "#1B95E0"}:
+        var preferences = defaultPrefs
+        preferences.theme = theme
+        let html = renderMain(renderError("test"), requestFor("/"), cfg, preferences)
+        let prefix = "data:image/svg+xml,"
+        let start = html.find(prefix)
+        require start >= 0
+        let finish = html.find('"', start)
+        require finish > start
+        let svg = decodeUrl(html[start + prefix.len ..< finish], decodePlus=false)
+        check "fill=\"#1DA1F2\"" in svg
+        check "@media (prefers-color-scheme: dark)" in svg
+        check "fill: " & darkColor in svg
 
   when declared(parseTwitterLink):
     proc submitSearch(input: string; navbar = false): ResponseData =
