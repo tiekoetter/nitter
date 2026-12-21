@@ -1,0 +1,57 @@
+diff --git a/public/css/themes/dracula.css b/public/css/themes/dracula.css
+index 6042f7d..995a635 100644
+--- a/public/css/themes/dracula.css
++++ b/public/css/themes/dracula.css
+@@ -38,4 +38,37 @@ body {
+ 
+ .search-bar > form input::placeholder{
+     color: var(--fg_faded);
++}
++
++@media (prefers-color-scheme: light) {
++    body {
++        --bg_color: #f0eef5;
++        --fg_color: #282a36;
++        --fg_faded: #596080;
++
++        --bg_panel: #ffffff;
++        --bg_elements: #faf9fc;
++        --bg_overlays: #e8e4f0;
++        --bg_hover: #f2eff7;
++
++        --dark_grey: #ccc7d8;
++        --darker_grey: #d8d3e2;
++        --darkest_grey: #e5e1ec;
++        --border_grey: #d6d1df;
++
++        --accent: #7040a0;
++        --accent_light: #552879;
++        --accent_border: #7040a096;
++
++        --play_button: #9c4a0d;
++        --play_button_hover: #743608;
++
++        --more_replies_dots: var(--accent);
++        --error_red: #b32636;
++        --icon_text: #f8f8f2;
++
++        --tab: #596080;
++        --tab_selected: var(--accent);
++        --profile_stat: var(--fg_faded);
++    }
+ }
+\ No newline at end of file
+diff --git a/src/views/general.nim b/src/views/general.nim
+index 71b212d..dfe3cd4 100644
+--- a/src/views/general.nim
++++ b/src/views/general.nim
+@@ -28,6 +28,9 @@ proc themeFavicon*(theme: string): string =
+     let darkColor = if theme == "auto": "#ff6c60" else: "#1B95E0"
+     svg = svg.replace("</svg>", "<style>@media (prefers-color-scheme: dark) {" &
+       "path { fill: " & darkColor & "; }}</style></svg>")
++  elif theme == "dracula":
++    svg = svg.replace("</svg>", "<style>@media (prefers-color-scheme: light) {" &
++      "path { fill: #7040a0; }}</style></svg>")
+ 
+   "data:image/svg+xml," & encodeUrl(svg, usePlus=false)
+ 

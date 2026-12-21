@@ -33,6 +33,7 @@ changes to both directories if you deploy both variants.
 | About-page text, instance links, donation link | `branding.patch` in the selected patch directory |
 | Shitter's public logo, favicons, app icons, default hostname and Twitter replacement | [`nitter-branding.patch`](patches-mv12star/nitter-branding.patch) |
 | Shitter's theme-colored browser favicon | [`theme-favicons.patch`](patches-mv12star/theme-favicons.patch) |
+| Shitter's automatic Dracula light/dark palette | [`theme-light-dracula.patch`](patches-mv12star/theme-light-dracula.patch) |
 | Custom Markdown homepage implementation | `homepage-markdown.patch` in the selected patch directory |
 | Search, profile, and RSS controls | `feature-controls.patch` in the selected patch directory |
 | Independent image/video proxy preferences and locks | `proxy-locks.patch` in the selected patch directory |
@@ -45,8 +46,8 @@ Do not copy the `shitter-*` backports from [`patches/`](patches/) into the
 Shitter series: that upstream already includes those changes.
 
 On Shitter, SVG-capable browsers use a favicon colored to match the selected
-theme. The automatic themes follow the system light/dark setting; browsers
-without SVG favicon support retain the default PNG icons.
+theme. The automatic themes and Dracula follow the browser/system light/dark
+setting; browsers without SVG favicon support retain the default PNG icons.
 
 ### Configure runtime behavior
 

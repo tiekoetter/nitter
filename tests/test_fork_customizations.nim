@@ -47,7 +47,11 @@ suite "Fork customizations":
         let svg = decodeUrl(html[start + prefix.len ..< finish], decodePlus=false)
         check "fill=\"" & color & "\"" in svg
         check "<svg" in svg
-        check "prefers-color-scheme" notin svg
+        if theme == "Dracula":
+          check "@media (prefers-color-scheme: light)" in svg
+          check "fill: #7040a0" in svg
+        else:
+          check "prefers-color-scheme" notin svg
         check "/favicon-32x32.png" in html
         if theme notin ["Nitter", "Unknown"]:
           let css = readFile("public/css/themes/" &
@@ -72,6 +76,15 @@ suite "Fork customizations":
         check "fill=\"#1DA1F2\"" in svg
         check "@media (prefers-color-scheme: dark)" in svg
         check "fill: " & darkColor in svg
+
+    test "Dracula keeps its dark palette and provides a light palette":
+      let css = readFile("public/css/themes/dracula.css")
+      let lightStart = css.find("@media (prefers-color-scheme: light)")
+      require lightStart > 0
+      check "--bg_color: #282a36" in css[0 ..< lightStart]
+      check "--accent: #bd93f9" in css[0 ..< lightStart]
+      check "--bg_color: #f0eef5" in css[lightStart .. ^1]
+      check "--accent: #7040a0" in css[lightStart .. ^1]
 
   when declared(parseTwitterLink):
     proc submitSearch(input: string; navbar = false): ResponseData =
