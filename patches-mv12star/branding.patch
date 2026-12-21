@@ -11,7 +11,7 @@ index 4d113e4..e8010d1 100644
 +
 +Forum: [https://forum.tiekoetter.com](https://forum.tiekoetter.com/)
 +
-+Due to high bot traffic this instance REQUIRES JavaScript to be enabled. This instance uses [Anubis](https://github.com/TecharoHQ/anubis) as a bot protection gateway.
++Due to high bot traffic this instance REQUIRES JavaScript to be enabled. This instance uses [Gandalf](https://gandalf.nerdvpn.de/) as a bot protection gateway.
 +
 +A drop-in replacement for x.com URLs is available in [xnologin.com](https://xnologin.com/). This is a mirror of this instance.
 +
