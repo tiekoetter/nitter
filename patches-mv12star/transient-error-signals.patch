@@ -73,17 +73,6 @@ index 7a8e459..263bab2 100644
      fetchBody
  
      if resp.status == $Http400:
-@@ -438,6 +491,10 @@ proc fetch*(req: ApiReq; guestUsed: ptr bool = nil): Future[JsonNode] {.async.}
-             forceGuest = true
-           raise rateLimitError()
- 
-+      if "/graphql/" in url.path and result.isTransientFailure:
-+        echo "[sessions] no usable reply, API: ", url.path, ", session: ", session.pretty
-+        raise rateLimitError()
-+
- proc fetchRaw*(req: ApiReq): Future[string] {.async.} =
-   var forceGuest = false
-   retry:
 @@ -449,3 +506,7 @@ proc fetchRaw*(req: ApiReq): Future[string] {.async.} =
        if not (result.startsWith('{') or result.startsWith('[')):
          echo resp.status, ": ", result, " --- url: ", url, ", session: ", session.pretty
