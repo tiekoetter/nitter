@@ -181,9 +181,6 @@ Keep in mind:
   overrides.
 - Do not copy the `shitter-*` patches from [`patches/`](patches/) to the Shitter
   build. They are backports of changes it already includes.
-- Keep [`htmlparser-compat.patch`](patches-mv12star/htmlparser-compat.patch)
-  while Shitter uses Markdown 0.8.8. It prevents a linker conflict between two
-  HTML parsers.
 
 ### Update upstream code
 
@@ -200,6 +197,12 @@ git add nitter-mv12star                                 # or zedeus/nitter
 ```
 
 Commit only the submodule pointer, not a copy of the upstream files.
+
+When upstream changes its Nim or Alpine Docker tag, the submodule workflow
+updates the Dockerfile patch and dispatches **Mirror Docker base images** from
+the update branch. A minor tag such as `alpine:3.25` keeps an existing 3.25.x
+pin. For a new release line the workflow records the exact Docker Hub release
+and digest in `build-tools.json` before starting the mirror.
 
 ### Update build tools
 
