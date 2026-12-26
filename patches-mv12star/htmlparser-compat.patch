@@ -14,8 +14,8 @@ diff --git a/src/formatters.nim b/src/formatters.nim
 +++ b/src/formatters.nim
 @@ -1,5 +1,5 @@
  # SPDX-License-Identifier: AGPL-3.0-only
--import strutils, strformat, times, uri, tables, xmltree, pkg/htmlparser, htmlgen, math
-+import strutils, strformat, times, uri, tables, xmltree, std/htmlparser, htmlgen, math
- import std/[enumerate, re]
+-import strutils, strformat, times, uri, tables, xmltree, pkg/htmlparser, htmlgen, math, regex
++import strutils, strformat, times, uri, tables, xmltree, std/htmlparser, htmlgen, math, regex
+ import std/enumerate
  import types, utils, query
  

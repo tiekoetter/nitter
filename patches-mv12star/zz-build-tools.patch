@@ -17,5 +17,5 @@ index d1065b6..8d42076 100644
 -FROM ghcr.io/tiekoetter/nitter-alpine:3.24.2
 +FROM ${ALPINE_IMAGE}
  WORKDIR /src/
- RUN apk --no-cache add gcompat pcre ca-certificates openssl
+ RUN apk --no-cache add gcompat openssl
  COPY --from=nim /src/nitter/nitter ./
