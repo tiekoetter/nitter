@@ -34,5 +34,6 @@ index 81e4a65..d1065b6 100644
 -FROM alpine:3.25
 +FROM ghcr.io/tiekoetter/nitter-alpine:3.24.2
  WORKDIR /src/
- RUN apk --no-cache add gcompat openssl
+-RUN apk --no-cache add gcompat openssl
++RUN apk --no-cache add gcompat openssl pcre
  COPY --from=nim /src/nitter/nitter ./
