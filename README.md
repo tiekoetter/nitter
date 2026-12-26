@@ -181,8 +181,6 @@ Keep in mind:
   overrides.
 - Do not copy the `shitter-*` patches from [`patches/`](patches/) to the Shitter
   build. They are backports of changes it already includes.
-- [`htmlparser-compat.patch`](patches-mv12star/htmlparser-compat.patch) uses Nim’s
-  standard HTML parser to avoid linking two HTML parsers into the same binary.
 
 ### Update upstream code
 
