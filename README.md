@@ -21,7 +21,7 @@ patches, and publishes the resulting Docker images.
 | Build | Upstream source | My patches | Docker image |
 | --- | --- | --- | --- |
 | **Shitter / mv12star** (used by my instance) | [`shitter/shitter`](https://codeberg.org/shitter/shitter) | [`patches-mv12star/`](patches-mv12star/) | `ghcr.io/tiekoetter/nitter:mv12star` |
-| **Original Nitter** | [`zedeus/nitter`](https://github.com/zedeus/nitter) | [`patches/`](patches/) | `ghcr.io/tiekoetter/nitter:latest` |
+| **Original Nitter (paused)** | [`zedeus/nitter`](https://github.com/zedeus/nitter) | [`patches/`](patches/) | `ghcr.io/tiekoetter/nitter:latest` |
 
 Images are built for `linux/amd64`. They include my instance's branding and
 links, so change those before running a public instance of your own.
@@ -154,13 +154,11 @@ that visitors can still find where the code comes from.
 1. In your fork, enable GitHub Actions and allow workflows to publish packages.
 2. In [`build-tools.json`](build-tools.json), change each image's `mirror` to a
    GHCR repository you can publish to.
-3. In the Actions tab, run **Build and publish Docker image**. Choose `all`,
-   `nitter`, or `mv12star`. Turn off `publish` for a test-only run.
+3. In the Actions tab, run **Build and publish Docker image**. Turn off `publish` for a test-only run.
 4. To receive upstream updates as pull requests, allow GitHub Actions to create
    pull requests in the repository settings.
 
-Image names follow your GitHub repository automatically. Original Nitter uses
-`:latest`. Shitter uses `:mv12star`, and its branch, release, and SHA tags end in
+Image names follow your GitHub repository automatically. The `:latest` tag is frozen while zedeus/nitter updates and builds are paused. Shitter uses `:mv12star`, and its branch, release, and SHA tags end in
 `-mv12star`.
 
 ## Maintainer guide
@@ -190,7 +188,7 @@ Keep in mind:
 ### Update upstream code
 
 The **Update Nitter submodules** workflow runs daily and can also be started
-manually. It opens one pull request per upstream, checks that the patches still
+manually. It opens a pull request for mv12star, checks that the patches still
 apply, and starts a test build without publishing. If a patch no longer applies,
 rebase it against the new upstream version before merging.
 
@@ -210,7 +208,7 @@ there, not in the context lines of Docker patches.
 
 - Update an image's `tag` and `digest` together, and keep variant suffixes such
   as `alpine-regular`.
-- Open a pull request so both builds test the new versions.
+- Open a pull request so the mv12star build tests the new versions.
 
 [Renovate](https://github.com/apps/renovate) can automate updates for Nim,
 Alpine, BuildKit, Redis, Go, Buildx, and crane. Enable the GitHub App for your
@@ -222,7 +220,7 @@ and nothing is merged automatically. Change this in
 ### How CI works
 
 - Pull requests and branch pushes test the affected builds. Shared changes and
-  tags test both.
+  tags test mv12star.
 - Each build verifies the tool images, runs the Nim customization tests, builds
   the application, and starts it with Redis.
 - The About page, homepage, CSS, and favicons must pass their checks before an

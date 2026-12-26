@@ -3,14 +3,6 @@ name: Build and publish Docker image
 on:
   workflow_dispatch:
     inputs:
-      fork:
-        description: Fork to build
-        type: choice
-        options:
-          - all
-          - nitter
-          - mv12star
-        default: all
       publish:
         description: Publish images
         type: boolean
@@ -57,20 +49,12 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           REF_TYPE: ${{ github.ref_type }}
-          FORK: ${{ inputs.fork }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
-          if [[ "${EVENT_NAME}" == workflow_dispatch ]]; then
-            case "${FORK}" in
-              all) echo 'forks=["nitter","mv12star"]' >> "${GITHUB_OUTPUT}" ;;
-              nitter) echo 'forks=["nitter"]' >> "${GITHUB_OUTPUT}" ;;
-              mv12star) echo 'forks=["mv12star"]' >> "${GITHUB_OUTPUT}" ;;
-              *) echo "Unknown fork: ${FORK}" >&2; exit 1 ;;
-            esac
-          elif [[ "${REF_TYPE}" == tag || "${PUSH_BEFORE}" == 0000000000000000000000000000000000000000 ]]; then
-            echo 'forks=["nitter","mv12star"]' >> "${GITHUB_OUTPUT}"
+          if [[ "${REF_TYPE}" == tag || "${PUSH_BEFORE}" == 0000000000000000000000000000000000000000 ]]; then
+            echo 'forks=["mv12star"]' >> "${GITHUB_OUTPUT}"
           else
             base="${PR_BASE:-${PUSH_BEFORE}}"
             git cat-file -e "${base}^{commit}" || git fetch --no-tags origin "${base}"
