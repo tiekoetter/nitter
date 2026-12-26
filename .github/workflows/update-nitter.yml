@@ -23,12 +23,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - submodule: zedeus/nitter
-            patches: patches
-            fork: nitter
           - submodule: nitter-mv12star
             patches: patches-mv12star
-            fork: mv12star
 
     steps:
       - name: Check out repository
@@ -39,7 +35,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SUBMODULE: ${{ matrix.submodule }}
           PATCHES: ${{ matrix.patches }}
-          FORK: ${{ matrix.fork }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
@@ -99,7 +94,7 @@ jobs:
               -f context="Patch integration" \
               -f description="Patches apply to the updated submodule." \
               -f target_url="${target_url}"
-            gh workflow run docker-image.yml --ref "${branch}" -f fork="${FORK}" -f publish=false
+            gh workflow run docker-image.yml --ref "${branch}" -f publish=false
           else
             gh api "repos/${GITHUB_REPOSITORY}/statuses/${pr_head_sha}" \
               -f state=failure \

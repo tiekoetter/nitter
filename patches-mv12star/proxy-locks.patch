@@ -27,8 +27,8 @@ index 0722466..d4756d9 100644
 +  replaceUrls(url, prefs)
 +
  proc getM3u8Url*(content: string): string =
-   var matches: array[1, string]
-   if re.find(content, m3u8Regex, matches) != -1:
+   var m = RegexMatch2()
+   if find(content, m3u8Regex, m):
 diff --git a/src/nitter.nim b/src/nitter.nim
 index 7ba21de..22e3b98 100644
 --- a/src/nitter.nim
@@ -196,7 +196,7 @@ index 3442916..b3d3e51 100644
 @@ -133,6 +133,9 @@ proc createMediaRouter*(cfg: Config) =
        resp Http404
  
-     get re"^\/pic\/orig\/(enc)?\/?(.+)":
+     get re2"^\/pic\/orig\/(enc)?\/?(.+)":
 +      let prefs = requestPrefs()
 +      cond not (isPrefLocked("proxyImages") and not prefs.proxyImages)
 +
@@ -206,7 +206,7 @@ index 3442916..b3d3e51 100644
 @@ -145,6 +148,9 @@ proc createMediaRouter*(cfg: Config) =
        check code
  
-     get re"^\/pic\/(enc)?\/?(.+)":
+     get re2"^\/pic\/(enc)?\/?(.+)":
 +      let prefs = requestPrefs()
 +      cond not (isPrefLocked("proxyImages") and not prefs.proxyImages)
 +
@@ -215,7 +215,7 @@ index 3442916..b3d3e51 100644
        normalizeImgUrl(url)
 @@ -157,6 +163,9 @@ proc createMediaRouter*(cfg: Config) =
  
-     get re"^\/video\/(enc)?\/?(.+)\/(.+)$":
+     get re2"^\/video\/(enc)?\/?(.+)\/(.+)$":
        let url = decoded(request, 2)
 +      let prefs = requestPrefs()
 +      cond not (isPrefLocked("proxyVideos") and not prefs.proxyVideos)
