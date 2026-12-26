@@ -42,7 +42,9 @@ jobs:
           branch="update/${SUBMODULE//\//-}"
 
           git submodule sync -- "${SUBMODULE}"
-          git submodule update --init --remote -- "${SUBMODULE}"
+          git submodule update --init -- "${SUBMODULE}"
+          previous="$(git -C "${SUBMODULE}" rev-parse HEAD)"
+          git submodule update --remote -- "${SUBMODULE}"
           pr_number="$(gh pr list \
             --state open \
             --head "${branch}" \
@@ -59,11 +61,14 @@ jobs:
           fi
 
           short_sha="$(git -C "${SUBMODULE}" rev-parse --short HEAD)"
+          refresh="$(git -C "${SUBMODULE}" show "${previous}:Dockerfile" |
+            python3 scripts/update-base-images.py "${SUBMODULE}/Dockerfile")"
+          ./scripts/build-tools.sh config >/dev/null
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch -C "${branch}"
-          git add "${SUBMODULE}"
+          git add "${SUBMODULE}" build-tools.json "${PATCHES}/docker-build.patch"
           git commit -m "Update ${SUBMODULE} submodule to ${short_sha}"
           pr_head_sha="$(git rev-parse HEAD)"
           remote_sha="$(git ls-remote --heads origin "refs/heads/${branch}" | cut -f1)"
@@ -80,6 +85,10 @@ jobs:
               --head "${branch}" \
               --title "${title}" \
               --body "${body}"
+          fi
+
+          if [[ "${refresh}" == true ]]; then
+            gh workflow run mirror-base-images.yml --ref "${branch}" -f publish=true
           fi
 
           patch_status=success

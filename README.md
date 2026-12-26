@@ -198,6 +198,12 @@ git add nitter-mv12star                                 # or zedeus/nitter
 
 Commit only the submodule pointer, not a copy of the upstream files.
 
+When upstream changes its Nim or Alpine Docker tag, the submodule workflow
+updates the Dockerfile patch and dispatches **Mirror Docker base images** from
+the update branch. A minor tag such as `alpine:3.25` keeps an existing 3.25.x
+pin. For a new release line the workflow records the exact Docker Hub release
+and digest in `build-tools.json` before starting the mirror.
+
 ### Update build tools
 
 Tool versions are defined in [`build-tools.json`](build-tools.json). Change them
