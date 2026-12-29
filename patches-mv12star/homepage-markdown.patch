@@ -23,10 +23,10 @@ index 4440f48..5e5a50e 100644
      enableRSSUserReplies: enableProfiles and masterRss and cfg.get("Config", "enableRSSUserReplies", true),
      enableRSSUserMedia: enableProfiles and masterRss and cfg.get("Config", "enableRSSUserMedia", true),
 diff --git a/src/nitter.nim b/src/nitter.nim
-index 5212e59..7ba21de 100644
+index 8d20b0e..e438beb 100644
 --- a/src/nitter.nim
 +++ b/src/nitter.nim
-@@ -7,7 +7,7 @@ from os import getEnv, normalizedPath
+@@ -7,7 +7,7 @@ from os import getEnv, normalizedPath, joinPath, fileExists, createDir
  import jester
  
  import types, config, prefs, formatters, redis_cache, http_pool, auth, apiutils
@@ -35,15 +35,15 @@ index 5212e59..7ba21de 100644
  import routes/[
    preferences, timeline, status, media, search, rss, list, community, debug,
    unsupported, embed, resolver, broadcast, space, article, router_utils]
-@@ -55,6 +55,7 @@ setMaxConcurrentReqs(cfg.maxConcurrentReqs)
- setMaxRetries(cfg.maxRetries)
+@@ -67,6 +67,7 @@ setMaxRetries(cfg.maxRetries)
  setRetryDelayMs(cfg.retryDelayMs)
  initAboutPage(cfg.staticDir)
+ initStaticAssets(cfg.staticDir)
 +initHomePage(cfg.customHomepage)
  
  waitFor initRedisPool(cfg)
  stdout.write &"Connected to Redis at {cfg.redisHost}:{cfg.redisPort}\n"
-@@ -94,6 +95,8 @@ routes:
+@@ -106,6 +107,8 @@ routes:
      applyUrlPrefs()
  
    get "/":

@@ -1,7 +1,8 @@
 diff --git a/src/views/general.nim b/src/views/general.nim
+index b81a2a6..2391519 100644
 --- a/src/views/general.nim
 +++ b/src/views/general.nim
-@@ -13,6 +13,23 @@ const
+@@ -14,6 +14,23 @@ const
  proc toTheme(theme: string): string =
    theme.toLowerAscii.replace(" ", "_")
  
@@ -22,10 +23,10 @@ diff --git a/src/views/general.nim b/src/views/general.nim
 +
 +  "data:image/svg+xml," & encodeUrl(svg, usePlus=false)
 +
- proc renderNavbar(cfg: Config; req: Request; rss, canonical: string): VNode =
+ proc renderNavbar(cfg: Config; req: Request; rss, canonical: string; prefs: Prefs): VNode =
    var path = req.params.getOrDefault("referer")
    if path.len == 0:
-@@ -62,6 +79,7 @@ proc renderHead*(prefs: Prefs; cfg: Config; req: Request; titleText=""; desc="";
+@@ -79,6 +96,7 @@ proc renderHead*(prefs: Prefs; cfg: Config; req: Request; titleText=""; desc="";
      link(rel="apple-touch-icon", sizes="180x180", href="/apple-touch-icon.png")
      link(rel="icon", type="image/png", sizes="32x32", href="/favicon-32x32.png")
      link(rel="icon", type="image/png", sizes="16x16", href="/favicon-16x16.png")

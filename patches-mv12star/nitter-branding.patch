@@ -1,10 +1,10 @@
 diff --git a/nitter.example.conf b/nitter.example.conf
-index 05c9bbb..d4ab3eb 100644
+index 180c864..8d9b68f 100644
 --- a/nitter.example.conf
 +++ b/nitter.example.conf
 @@ -1,5 +1,5 @@
  [Server]
--hostname = "shitter.thepixora.com"      # for generating links, change this to your own domain/ip
+-hostname = "shitter.privacy2026.st"      # for generating links, change this to your own domain/ip
 +hostname = "nitter.net"      # for generating links, change this to your own domain/ip
  title = "nitter"
  address = "0.0.0.0"
@@ -13,10 +13,10 @@ index 05c9bbb..d4ab3eb 100644
  # Change default preferences here, see src/prefs_impl.nim for a complete list
  [Preferences]
  theme = "Nitter"
--replaceTwitter = "shitter.thepixora.com"
+-replaceTwitter = "shitter.privacy2026.st"
 +replaceTwitter = "nitter.net"
- #replaceYouTube = "redirect.invidious.io"
- #replaceReddit = "redlib.thepixora.com"
+ #replaceYouTube = "inv.privacy2026.st"
+ #replaceReddit = "redlib.privacy2026.st"
  proxyVideos = false
 diff --git a/public/android-chrome-192x192.png b/public/android-chrome-192x192.png
 index cbb2c66f81a1cd3ce8b9dea0144aaf632612d304..e0097fec5d5a1a693f34ea228ef051494f91d317 100644
@@ -7294,14 +7294,14 @@ index 6d6fac7..2fdb49d 100644
 +<svg version="1" xmlns="http://www.w3.org/2000/svg" width="666.667" height="666.667" viewBox="0 0 500.000000 500.000000"><path d="M73.6 33.6L71 36.3v427.4l2.6 2.7 2.7 2.6h87.4l2.7-2.6 2.6-2.7V339.9c0-102.6.2-123.9 1.3-123.9.8 0 41.1 56.1 89.7 124.7 48.5 68.7 89.2 125.6 90.4 126.5 1.9 1.6 5.5 1.8 37.7 1.8h35.6l2.7-2.6 2.6-2.7V36.3l-2.6-2.7-2.7-2.6h-87.4l-2.7 2.6-2.6 2.7v123.8c0 102.6-.2 123.9-1.3 123.9-.8 0-41.1-56.1-89.7-124.8-48.5-68.6-89.2-125.5-90.4-126.4-1.9-1.6-5.5-1.8-37.7-1.8H76.3l-2.7 2.6zm158.9 147.1c51.2 72.3 94.4 133.1 96.1 134.9 2.9 3.1 3.6 3.4 9.1 3.4 5.2 0 6.4-.4 8.7-2.6l2.6-2.7V49h62v402l-25.2-.1h-25.3l-93-131.6c-51.1-72.3-94.4-133.1-96.1-134.9-2.9-3.1-3.6-3.4-9.1-3.4-5.2 0-6.4.4-8.7 2.6l-2.6 2.7V451H89V49l25.3.1h25.2l93 131.6z"/></svg>
 \ No newline at end of file
 diff --git a/src/config.nim b/src/config.nim
-index 5e5a50e..f1f5dd1 100644
+index 48ceae4..f1f5dd1 100644
 --- a/src/config.nim
 +++ b/src/config.nim
 @@ -26,7 +26,7 @@ proc getConfig*(path: string): (Config, parseCfg.Config) =
      httpMaxConns: cfg.get("Server", "httpMaxConnections", 100),
      staticDir: cfg.get("Server", "staticDir", "./public"),
      title: cfg.get("Server", "title", "Nitter"),
--    hostname: cfg.get("Server", "hostname", "shitter.thepixora.com"),
+-    hostname: cfg.get("Server", "hostname", "shitter.privacy2026.st"),
 +    hostname: cfg.get("Server", "hostname", "nitter.net"),
  
      # Cache
