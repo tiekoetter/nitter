@@ -1,5 +1,5 @@
 diff --git a/Dockerfile b/Dockerfile
-index 81e4a65..d1065b6 100644
+index 098673b..864ef02 100644
 --- a/Dockerfile
 +++ b/Dockerfile
 @@ -1,4 +1,13 @@
@@ -17,7 +17,7 @@ index 81e4a65..d1065b6 100644
  
  # Disable link-time optimization by default (faster build)
  ARG ENABLE_LTO=0
-@@ -23,6 +32,9 @@ COPY nitter.nimble .
+@@ -24,6 +33,9 @@ COPY nitter.nimble nimble.lock ./
  RUN --mount=type=cache,id=nimble-${TARGETPLATFORM},target=/root/.nimble,sharing=locked \
      --mount=type=cache,id=nim-${TARGETPLATFORM},target=/root/.cache/nim,sharing=locked \
      nimble install -y --depsOnly
@@ -27,11 +27,15 @@ index 81e4a65..d1065b6 100644
  
  COPY . .
  RUN --mount=type=cache,id=nimble-${TARGETPLATFORM},target=/root/.nimble,sharing=locked \
-@@ -41,7 +53,7 @@ RUN --mount=type=cache,id=nimble-${TARGETPLATFORM},target=/root/.nimble,sharing=
+@@ -40,13 +52,13 @@ RUN --mount=type=cache,id=nimble-${TARGETPLATFORM},target=/root/.nimble,sharing=
+         riscv64/*) CROSS="--os:linux --cpu:riscv64 --gcc.exe:riscv64-linux-gnu-gcc --gcc.linkerexe:riscv64-linux-gnu-gcc" ;; \
+         *)       CROSS="" ;; \
+       esac; \
 -      nimble scss; \
--      nimble md'
+-      nimble md; \
 +      nimble c -r --out:/tmp/gencss tools/gencss.nim; \
-+      nimble c -r --out:/tmp/rendermd tools/rendermd.nim'
++      nimble c -r --out:/tmp/rendermd tools/rendermd.nim; \
+       nimble build -d:danger -d:strip --mm:refc $LTO $CROSS'
  
 -FROM alpine:3.25
 +FROM ghcr.io/tiekoetter/nitter-alpine:3.24.2
@@ -39,3 +43,5 @@ index 81e4a65..d1065b6 100644
 -RUN apk --no-cache add gcompat openssl
 +RUN apk --no-cache add gcompat openssl pcre
  COPY --from=nim /src/nitter/nitter ./
+ COPY --from=nim /src/nitter/nitter.example.conf ./nitter.conf
+ COPY --from=nim /src/nitter/public ./public

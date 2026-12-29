@@ -315,10 +315,10 @@ index c34d3f5..deb12c1 100644
 +    a(class="disabled-feature-link icon-bird", href=xUrl):
 +      text " Open on X"
 diff --git a/src/views/general.nim b/src/views/general.nim
-index 52212ba..2a11658 100644
+index 877757b..7ca700f 100644
 --- a/src/views/general.nim
 +++ b/src/views/general.nim
-@@ -29,19 +29,26 @@ proc renderNavbar(cfg: Config; req: Request; rss, canonical: string): VNode =
+@@ -29,19 +29,26 @@ proc renderNavbar(cfg: Config; req: Request; rss, canonical: string; prefs: Pref
        a(class="nav-logo", href="/", title=cfg.title): verbatim siteLogo
  
        tdiv(class="nav-item right"):
@@ -349,4 +349,4 @@ index 52212ba..2a11658 100644
 +                button(`type`="submit", name="lookup", value="1")
          if rss.len > 0:
            icon "rss", title="RSS Feed", href=rss
-         icon "info", title="About", href="/about"
+         if prefs.openInX:

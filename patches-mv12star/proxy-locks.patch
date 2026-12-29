@@ -1,10 +1,10 @@
 diff --git a/nitter.example.conf b/nitter.example.conf
-index 7c3e0b6..05c9bbb 100644
+index 8d9b68f..e8b4f69 100644
 --- a/nitter.example.conf
 +++ b/nitter.example.conf
-@@ -53,6 +53,9 @@ replaceTwitter = "shitter.thepixora.com"
- #replaceYouTube = "redirect.invidious.io"
- #replaceReddit = "redlib.thepixora.com"
+@@ -53,6 +53,9 @@ replaceTwitter = "nitter.net"
+ #replaceYouTube = "inv.privacy2026.st"
+ #replaceReddit = "redlib.privacy2026.st"
  proxyVideos = false
 +proxyVideosLock = false       # lock proxyVideos to the configured default
 +proxyImages = true
